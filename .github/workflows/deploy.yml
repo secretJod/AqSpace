@@ -1,0 +1,125 @@
+# Continuous deployment to prod-mac (a self-hosted Mac reached through a Cloudflare tunnel).
+#
+#   push to main -> CI (ci.yml, GitHub-hosted) passes -> this job runs ON prod-mac:
+#   write env files from the `production` environment secrets -> prod-mac's release manager
+#   (/Users/deploy/prod/bin/deploy-app.sh) copies the commit into releases/<sha>, builds the arm64
+#   images natively, starts them, waits for /api/v1/health, and rolls back automatically if unhealthy.
+#
+# SECURITY (public repo + self-hosted runner):
+#   - Only `workflow_run` (CI on main, which always runs this file from the default branch) and manual
+#     `workflow_dispatch`. Never add pull_request / pull_request_target here.
+#   - The runner only takes jobs labelled `prod-aqspace` and runs as the non-admin `deploy` user.
+#   - Secrets reach the shell only via `env:`, never interpolated into the script text.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: [self-hosted, prod-aqspace]
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_ORIGIN }}
+    timeout-minutes: 45
+    steps:
+      - name: Strict guard (confirmed host, user and directory)
+        # Refuse to run anywhere except prod-mac's confirmed production directory, as the
+        # non-admin deploy user, on this app's own runner. The host-side release manager repeats
+        # these checks and also enforces the compose policy (bind mounts, ports, privileges).
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$(id -un)" = deploy ]                  || fail "runner must run as user deploy, not $(id -un)"
+          [ "${PROD_ROOT:-}" = /Users/deploy/prod ] || fail "PROD_ROOT must be /Users/deploy/prod"
+          [ "$RUNNER_NAME" = prod-mac-aqspace ]       || fail "wrong runner: $RUNNER_NAME"
+          case "$GITHUB_WORKSPACE" in /Users/deploy/prod/runners/aqspace/_work/*) ;; *) fail "workspace $GITHUB_WORKSPACE is outside the confirmed runner dir" ;; esac
+          [ -x /Users/deploy/prod/bin/deploy-app.sh ] || fail "release manager missing on this host"
+          echo "guard ok: $RUNNER_NAME as $(id -un), workspace $GITHUB_WORKSPACE"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Write production env files from secrets
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          AUTH_MODE: ${{ vars.AUTH_MODE }}
+          PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
+          PY_NOTES_PROVIDER: ${{ vars.PY_NOTES_PROVIDER }}
+        run: |
+          set -euo pipefail
+          : "${PROD_ROOT:?runner .env must set PROD_ROOT}"
+          [ -n "$GEMINI_API_KEY" ] || [ -n "$GROQ_API_KEY" ] || { echo "::error::set GEMINI_API_KEY or GROQ_API_KEY in the production environment"; exit 1; }
+          [ -n "$PUBLIC_ORIGIN" ] || { echo "::error::variable PUBLIC_ORIGIN (workers.dev URL) is not set"; exit 1; }
+          if [ "${AUTH_MODE:-local}" = google ]; then
+            for v in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET SESSION_SECRET; do
+              [ -n "${!v}" ] || { echo "::error::AUTH_MODE=google needs secret $v"; exit 1; }
+            done
+          else
+            echo "::warning::AUTH_MODE=local: anyone with $PUBLIC_ORIGIN can use the app and its AI keys"
+          fi
+          shared="$PROD_ROOT/apps/aqspace/shared"; mkdir -p "$shared"; umask 077
+          {
+            echo "AUTH_MODE=${AUTH_MODE:-local}"
+            echo "PUBLIC_ORIGIN=${PUBLIC_ORIGIN}"
+            echo "PY_NOTES_PROVIDER=${PY_NOTES_PROVIDER:-gemini}"
+            echo "GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}"
+            echo "GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}"
+            echo "SESSION_SECRET=${SESSION_SECRET}"
+          } > "$shared/root.env.new"
+          {
+            echo "GEMINI_API_KEY=${GEMINI_API_KEY}"
+            echo "GROQ_API_KEY=${GROQ_API_KEY}"
+            echo "NVIDIA_API_KEY=${NVIDIA_API_KEY}"
+            echo "XAI_API_KEY=${XAI_API_KEY}"
+            echo "HF_TOKEN=${HF_TOKEN}"
+          } > "$shared/worker.env.new"
+          mv "$shared/root.env.new" "$shared/root.env"; mv "$shared/worker.env.new" "$shared/worker.env"
+
+      - name: Release (build, start, health check, auto-rollback)
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          /Users/deploy/prod/bin/deploy-app.sh deploy aqspace "$GITHUB_WORKSPACE" "$SHA"
+
+      - name: Public check through the Cloudflare edge
+        env:
+          PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
+        run: |
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$PUBLIC_ORIGIN/api/v1/health" || echo 000)
+            [ "$code" = 200 ] && { echo "public OK"; exit 0; }
+            echo "public check HTTP $code ($i/12)"; sleep 10
+          done
+          echo "::warning::app is healthy on prod-mac but not yet reachable publicly (tunnel/edge); healthcheck will restart the tunnel"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### AQspace production"
+            echo "- release: \`$(basename "$(readlink "$PROD_ROOT/apps/aqspace/current")")\`"
+            echo "- public: ${{ vars.PUBLIC_ORIGIN }}"
+            echo '```'; tail -n 5 "$PROD_ROOT/apps/aqspace/history.log" 2>/dev/null; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
