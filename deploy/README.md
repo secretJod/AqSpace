@@ -1,0 +1,37 @@
+# Production deployment (prod-mac)
+
+AQspace production runs on a dedicated Mac ("prod-mac") and deploys itself from GitHub.
+
+```
+dev Mac ──push──▶ preview/latest ──merge──▶ main ──▶ CI (GitHub cloud) ──pass──▶ Deploy (runner ON prod-mac)
+                                                                                  │
+   https://aqspace.<you>.workers.dev ◀── Cloudflare Worker ◀── quick tunnel ◀── 127.0.0.1:8200 (Colima)
+```
+
+- **Release = push to `main`.** `preview/latest` is the integration branch. Merging it into `main`
+  deploys it. You can also redeploy any commit with Actions > Deploy > Run workflow.
+- **Deploy job** (`.github/workflows/deploy.yml`) runs on the self-hosted runner labelled
+  `prod-aqspace`. It writes the env files from the GitHub **production** environment secrets, then calls
+  prod-mac's release manager. The manager builds the images natively (arm64), tags them
+  `aqspace-*:<sha>`, starts them, waits for `/api/v1/health`, and **rolls back automatically** if the
+  new release is unhealthy.
+- **Overlay**: `deploy/docker-compose.prod.yml` moves all state to `/Users/deploy/prod/data/aqspace`,
+  adds restart policies and memory limits, turns off `/dev`, and allows writes only from the public
+  Worker origin.
+
+## Configuration (GitHub > Settings > Environments > production)
+
+| kind | name | notes |
+|---|---|---|
+| secret | `GEMINI_API_KEY`, `GROQ_API_KEY` (+ optional `NVIDIA_API_KEY`, `XAI_API_KEY`, `HF_TOKEN`) | AI providers |
+| secret | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET` | needed when `AUTH_MODE=google` |
+| variable | `AUTH_MODE` | `google` (recommended for a public URL) or `local` |
+| variable | `PUBLIC_ORIGIN` | `https://aqspace.<subdomain>.workers.dev` |
+| variable | `PY_NOTES_PROVIDER` | `gemini` (default) |
+
+Google sign-in: add `<PUBLIC_ORIGIN>/api/v1/auth/google/callback` to the OAuth client's redirect URIs.
+
+## Operating it
+
+Use `ssh deploy@prod-mac`, then `prodctl status`, `prodctl logs aqspace`, `prodctl rollback aqspace`, or `prodctl backup`.
+The full runbook lives on prod-mac in `~/prod/docs/` (owner: secret).
