@@ -33,9 +33,6 @@ import { uiStaticRoutes } from "./routes/ui-static.js";
 import { createTracker } from "./dev/tracker.js";
 import { devRoutes } from "./dev/dev-router.js";
 
-/** Reported by GET /api/v1/health; keep in step with package.json. */
-const VERSION = "0.1.0";
-
 /**
  * Builds the Express app with every service wired in.
  *
@@ -131,7 +128,7 @@ export function createApp(config, deps = {}) {
       localUserId: LOCAL_USER.id,
       generalLimiter,
       heavyLimiter,
-      version: VERSION
+      version: config.version
     })
   );
   app.use("/api", notFoundHandler); // e.g. /api/v2/... or /api/anything

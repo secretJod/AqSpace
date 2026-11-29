@@ -8,6 +8,14 @@ on:
   pull_request:
 
 jobs:
+  version:
+    name: version (in sync)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the app version is the same everywhere
+        run: scripts/check-version.sh
+
   api:
     name: api (Node 24)
     runs-on: ubuntu-latest

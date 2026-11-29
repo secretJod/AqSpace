@@ -52,7 +52,7 @@ export function createApiRouter({
   const api = express.Router();
 
   api.use(generalLimiter);
-  api.use(healthRoutes({ db, py, version }));
+  api.use(healthRoutes({ db, py, version, commit: config.commit }));
   if (google) api.use(google.routes); // login / callback / logout need no user
   api.use(authStatusRoutes(repo, config.authMode, google ? google.currentUser : () => localUserId));
   api.use(authenticate);

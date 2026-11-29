@@ -28,6 +28,11 @@ dev Mac ──push──▶ preview/latest ──merge──▶ main ──▶ C
 | variable | `AUTH_MODE` | `google` (recommended for a public URL) or `local` |
 | variable | `PUBLIC_ORIGIN` | `https://aqspace.<subdomain>.workers.dev` |
 | variable | `PY_NOTES_PROVIDER` | `gemini` (default) |
+| variable | `NOTES_CACHE_REPO` | `karanDevSu/aqspace-notes-cache`, the shared notes cache; with `HF_TOKEN` it turns the cache on (worker only) |
+
+The workflow also sets `APP_VERSION` (from `package.json`) and `GIT_COMMIT` (12-character commit) for
+both containers, so `/api/v1/health` shows which release is running. The worker keeps the Hugging Face
+client state and the upload outbox in `<data dir>/hf` and `<data dir>/notes-cache`.
 
 Google sign-in: add `<PUBLIC_ORIGIN>/api/v1/auth/google/callback` to the OAuth client's redirect URIs.
 
