@@ -47,12 +47,15 @@ css/
   mirror.css          the glass finish for dashboard panels; loaded late because it overrides dashboard.css
 js/
   core/               data and helpers, no screens
-    storage.js        AQ.storage browser storage, kept separate per signed-in account (loaded first)
-    boot.js           AQ.boot    finds the API, asks who is signed in, then loads every other script in order
+    storage.js        AQ.storage small settings in localStorage, kept separate per signed-in account (loaded first)
+    db.js             AQ.db      this account's IndexedDB database: playlists, progress, notes, AI keys, settings
+    gzip.js           AQ.gzip    unpack and pack gzip JSON (notes files) with the browser's own streams
+    migration.js      AQ.migration  one-time move of data still on the server into this browser
+    boot.js           AQ.boot    finds the API, asks who is signed in, opens the database, then loads every other script
     demo-cleanup.js   one-time removal of old sample data from this browser's storage
     util.js           AQ.util    creates window.AQ; el(), icons, YouTube ids, durations, "3 days ago"
-    store.js          AQ.store   playlists, videos and watch progress (AQ.storage + subscribe)
-    api.js            AQ.api     talks to apps/api: initial load, write-through queue, request()
+    store.js          AQ.store   playlists, videos and watch progress (AQ.db + subscribe)
+    api.js            AQ.api     talks to apps/api: request(), AI key headers, notes files, health
   ui/                 widgets that are not tied to one feature
     dialog.js         AQ.dialog  the one accessible modal (focus trap, Esc, confirm)
     water-button.js   AQ.water   the "liquid glass" button
@@ -84,8 +87,9 @@ so on. Public functions carry JSDoc.
 
 ### Load order
 
-`index.html` loads only `js/core/storage.js` and `js/core/boot.js`. boot.js finds the API, asks who is signed in
-(`GET /api/v1/auth/status`), lets `AQ.storage` pick that account's storage, and only then loads every other script
+`index.html` loads only `js/core/storage.js`, `db.js`, `gzip.js`, `migration.js` and `boot.js`. boot.js finds the
+API, asks who is signed in (`GET /api/v1/auth/status`), lets `AQ.storage` pick that account's storage, opens the
+account's IndexedDB database (moving any data the server still holds into it first), and only then loads every other script
 from its `APP_SCRIPTS` list, top to bottom, in five commented groups: core, playlist features, dashboard effects and
 streak, the dashboard, and finally `app.js`. While a file loads it may only use `AQ.*` pieces from files above it.
 Inside event handlers and render functions anything is fine, because by then every file has loaded. Optional pieces
@@ -97,7 +101,7 @@ CSS order matters too: a later file may override an earlier one.
 
 ```
 user action -> AQ.store.addVideo(...)          (or create, moveVideo, watchSave, ...)
-                 |  store.js: update memory -> save via AQ.storage -> AQ.api.record(...)
+                 |  store.js: update memory -> save to IndexedDB via AQ.db (in the background)
                  v
                every AQ.store.subscribe(fn) listener runs
                  v
@@ -107,7 +111,9 @@ user action -> AQ.store.addVideo(...)          (or create, moveVideo, watchSave,
 - `AQ.store` is the single source of truth for playlists and progress. Screens never keep their own copy.
 - `AQ.notesJobs`, `AQ.activity`, `AQ.goals`, `AQ.sticky` and `AQ.streak` follow the same pattern: read, write,
   `subscribe(fn)`.
-- Browser storage is the offline cache. If storage is blocked the app keeps working in memory and shows a banner.
+- The browser is where the data lives: the server keeps only the account and the session. If IndexedDB is blocked
+  the app keeps working in memory and shows a banner. Settings offers "Export my data" / "Import my data" (a JSON
+  file) to move it to another browser.
 
 ### Browser storage and accounts (`AQ.storage`)
 
@@ -121,9 +127,10 @@ namespace; otherwise the next person would see, or upload, the previous person's
 | Google, signed in        | `aq.u<userId>.goals.v1`       |
 | Google, signed out       | memory only, nothing kept     |
 
-Data is never moved between namespaces: signing out leaves it in place for that account's next sign-in. Before
-syncing, `api.js` checks that the server's session is still the account the page started with and reloads the page
-otherwise, so offline edits are only uploaded to the account they were made in. A new feature that saves data just
+IndexedDB follows the same rule with one database per account: `aq.local` in local mode, `aq.u<userId>` for a
+signed-in Google account, none (memory only) when signed out. Data is never moved between namespaces: signing out
+leaves it in place for that account's next sign-in. When a tab is shown again, `api.js` checks that the server's
+session is still the account the page started with and reloads the page otherwise. A new feature that saves data just
 picks a versioned key (`aq.<name>.v1`) and uses `AQ.storage`; the namespace is handled for it.
 
 ### Talking to the API (`AQ.api`)

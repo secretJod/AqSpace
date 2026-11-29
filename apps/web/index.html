@@ -40,6 +40,8 @@
     <link rel="stylesheet" href="css/ai-assistant.css" />
     <!-- Profile button and menu, sign-in and expired-session screens -->
     <link rel="stylesheet" href="css/profile.css" />
+    <!-- Server-data banner, version footer and the in-browser notes view -->
+    <link rel="stylesheet" href="css/local-data.css" />
   </head>
   <body>
     <a class="skip" href="#view">Skip to content</a>
@@ -90,6 +92,8 @@
     <div class="banner" id="storage-warning" role="status" hidden>
       Browser storage is unavailable, so your changes will be lost when you close this tab.
     </div>
+    <!-- Shown by app.js while some of this account's data is still only on the server (core/migration.js) -->
+    <div class="banner banner--info" id="data-banner" role="status" hidden></div>
 
     <!-- ===== SCREEN: app.js renders the current route (#/, #/playlist/<id>, #/dashboard, ...) in here ===== -->
     <main class="wrap" id="view" tabindex="-1"></main>
@@ -109,14 +113,21 @@
       </div>
     </div>
 
+    <!-- App version and commit, filled in by app.js from GET /api/v1/health -->
+    <footer class="appfoot muted" id="app-version" hidden></footer>
+
     <!-- The bottom navbar mounts here (js/features/navbar/navbar.js). -->
     <div id="navbar-root"></div>
 
     <!-- Scripts. The CSP allows scripts from this origin only (script-src 'self'): no inline scripts, no CDNs.
-         Only these two load here. boot.js finds the API, asks who is signed in, lets storage.js pick that
-         account's storage, and only then loads the rest of the app in order (its APP_SCRIPTS list), so no
+         Only these load here. boot.js finds the API, asks who is signed in, lets storage.js pick that
+         account's storage, opens its IndexedDB database (db.js), moves any data still on the server into it
+         (migration.js), and only then loads the rest of the app in order (its APP_SCRIPTS list), so no
          feature can read another account's saved data. See README.md, "Load order". -->
     <script src="js/core/storage.js"></script>
+    <script src="js/core/db.js"></script>
+    <script src="js/core/gzip.js"></script>
+    <script src="js/core/migration.js"></script>
     <script src="js/core/boot.js"></script>
   </body>
 </html>
