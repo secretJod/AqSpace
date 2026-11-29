@@ -74,7 +74,8 @@ test("local mode: /auth/status is signed in as the local user; /me has the full 
     authMode: "local",
     signedIn: true,
     user: { id: 1, name: "local", email: null, picture: null },
-    loginUrl: "/api/v1/auth/google/login"
+    loginUrl: "/api/v1/auth/google/login",
+    migration: "none"
   });
   const me = await t.get("/api/v1/me");
   assert.deepEqual(me.json, { user: { id: 1, name: "local", email: null, picture: null }, bootstrapped: false });
@@ -83,13 +84,19 @@ test("local mode: /auth/status is signed in as the local user; /me has the full 
 test("google mode: status works signed out; other routes give 401 auth_required; after sign-in status + /me carry the photo", async () => {
   await startGoogle();
   const s = await t.get("/api/v1/auth/status");
-  assert.deepEqual(s.json, { authMode: "google", signedIn: false, user: null, loginUrl: "/api/v1/auth/google/login" });
-  for (const p of ["/api/v1/me", "/api/v1/playlists", "/api/v1/progress"]) {
+  assert.deepEqual(s.json, {
+    authMode: "google",
+    signedIn: false,
+    user: null,
+    loginUrl: "/api/v1/auth/google/login",
+    migration: "none"
+  });
+  for (const p of ["/api/v1/me", "/api/v1/playlists", "/api/v1/notes/" + VID(1), "/api/v1/migration/export"]) {
     const r = await t.get(p);
     assert.equal(r.status, 401, p);
     assert.deepEqual(r.json, { error: "Sign in required.", code: "auth_required" });
   }
-  assert.equal((await t.post("/api/v1/playlists", { name: "x" })).json.code, "auth_required");
+  assert.equal((await t.post("/api/v1/notes/" + VID(1), {})).json.code, "auth_required");
 
   const { session } = await login();
   const st = await t.get("/api/v1/auth/status", { cookie: session });
@@ -135,10 +142,6 @@ test("claim: the first Google user takes over all local-user data once, in one g
   await startGoogle();
   const db = t.db;
   // local user's data: a playlist with a video, progress, a notes job and a smart run, plus the bootstrapped flag
-  assert.equal(
-    (await t.post("/api/v1/playlists", { name: "Old", videos: [{ id: VID(1), title: "v" }] }, { cookie: "" })).status,
-    401
-  );
   db.prepare("INSERT INTO videos (id) VALUES (?)").run(VID(1));
   const pk = Number(
     db
@@ -174,8 +177,7 @@ test("claim: the first Google user takes over all local-user data once, in one g
   assert.notEqual(uid, 1);
   assert.equal(me.bootstrapped, true);
   assert.equal(logs.filter((l) => l.includes("claimed")).length, 1);
-  const pls = (await t.get("/api/v1/playlists", { cookie: first.session })).json;
-  assert.equal(JSON.stringify(pls).includes("Old"), true);
+  assert.equal((await t.get("/api/v1/auth/status", { cookie: first.session })).json.migration, "pending");
   for (const [tb, c] of [
     ["playlists", "user_id"],
     ["watch_progress", "user_id"],
@@ -203,10 +205,7 @@ test("claim: the first Google user takes over all local-user data once, in one g
   const bob = (await t.get("/api/v1/me", { cookie: second.session })).json;
   assert.notEqual(bob.user.id, uid);
   assert.equal(bob.bootstrapped, false);
-  assert.equal(
-    JSON.stringify((await t.get("/api/v1/playlists", { cookie: second.session })).json).includes("Old"),
-    false
-  );
+  assert.equal((await t.get("/api/v1/auth/status", { cookie: second.session })).json.migration, "none");
 });
 
 test("CSP lets the UI show Google profile photos; the API CSP is unchanged", async () => {
