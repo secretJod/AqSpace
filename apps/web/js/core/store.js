@@ -2,34 +2,37 @@
    store.js - the data store (AQ.store)
 
    What this file does:
-     Holds all playlists, their videos and the watch progress of each video. It saves everything in
-     browser storage (AQ.storage, one namespace per signed-in account) and tells the screens when something changed. No DOM code here.
+     Holds all playlists, their videos and the watch progress of each video. It keeps everything in this
+     account's IndexedDB database (AQ.db, core/db.js) and tells the screens when something changed. No DOM
+     code here. Every function stays synchronous: memory is the source of truth while the page is open and
+     each change is written to IndexedDB in the background.
 
    How it fits:
-     Loaded by boot.js right after util.js (needs AQ.util and AQ.storage), once the account is known. Screens READ with `AQ.store.all()` / `get(id)` and WRITE
+     Loaded by boot.js right after util.js (needs AQ.util and AQ.db), once the account's database is open and
+     its playlists and progress were preloaded. Screens READ with `AQ.store.all()` / `get(id)` and WRITE
      with `create`, `addVideo`, `moveVideo`, ... Every write calls `changed()`, which saves and then calls
      the functions registered with `AQ.store.subscribe(fn)` (app.js re-renders the screen there).
-     Every write is also passed to api.js (`remote(...)`) so the server gets a copy.
+     Nothing is sent to the server: the server no longer keeps playlists or progress.
 
-   Data model (localStorage key `aq.playlists.v1`, JSON array):
-     Playlist = { id, name, description, created, updated, videos: [Video],
+   Data model in memory:
+     Playlist = { id, name, description, created, updated, videos: [Video], smart?,
                   source?: { type:"youtube", listId, url, importedAt } }
      Video    = { id (11-char YouTube id), title, channel, duration ("m:ss" | "h:mm:ss" | ""), added }
-     Dates are ISO strings. Playlist ids are slugs matching PLAYLIST_ID_RE (used in the #/playlist/<id> route).
+     Dates are ISO strings. Playlist ids match PLAYLIST_ID_RE (used in the #/playlist/<id> route).
+     `toRecord()` / `fromRecord()` convert to and from the IndexedDB records described in core/db.js.
 
    Storage:
-     localStorage is the offline cache, so the app works with no server at all. Everything read from it
-     (or from the server) is sanitised first, because another tab, an extension or an older build may
-     have written it. If localStorage is unavailable or a write fails, the app keeps working in memory
-     and AQ.store.storageOk() turns false (app.js then shows a warning banner).
+     Everything read from IndexedDB is sanitised first, because another tab, an import file or an older
+     build may have written it. Playlists and progress that older versions kept in localStorage
+     (`aq.playlists.v1`, `aq.watch.v1`) are moved into IndexedDB once. If a write fails, the app keeps
+     working in memory and AQ.store.storageOk() turns false (app.js then shows a warning banner).
 
    Start reading at:
-     `load()` and the "playlist CRUD" section. Next file: core/api.js (server sync).
+     `load()` and the "playlist CRUD" section. Next file: core/api.js.
    ===================================================================================================== */
 (function () {
   "use strict";
 
-  var KEY = "aq.playlists.v1";
   var PLAYLIST_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
   var LIMITS = { name: 60, description: 160, title: 150, channel: 80 };
   var ID_RE = AQ.util.ID_RE;
@@ -37,18 +40,6 @@
   var playlists = [];
   var storageOk = true;
   var listeners = [];
-
-  /* Write-through to the API (api.js, loaded after this file); a no-op when it is absent or unreachable. */
-  function remote(name) {
-    var A = window.AQ && AQ.api;
-    if (A && A.record) {
-      try {
-        A.record(name, Array.prototype.slice.call(arguments, 1));
-      } catch {
-        /* the local copy is already saved */
-      }
-    }
-  }
 
   // ===== 1. sanitising whatever comes out of storage =====
   function str(x, max) {
@@ -117,73 +108,158 @@
       };
       var src = cleanSource(p.source);
       if (src) clean.source = src;
+      if (p.smart && typeof p.smart === "object") clean.smart = p.smart;
       out.push(clean);
     });
     return out;
   }
 
-  // ===== 2. persistence =====
+  // ===== 2. persistence (IndexedDB records <-> memory) =====
+  var OLD_KEY = "aq.playlists.v1"; // where older versions kept playlists (localStorage)
+  var quotaFull = false;
+
+  /** Memory playlist -> playlists record (core/db.js). */
+  function toRecord(p, order) {
+    var rec = {
+      id: p.id,
+      title: p.name,
+      description: p.description,
+      source: p.source ? "youtube" : "manual",
+      videos: p.videos.map(function (v, i) {
+        return {
+          videoId: v.id,
+          title: v.title,
+          channel: v.channel,
+          durationSec: AQ.util.parseDuration(v.duration) || 0,
+          position: i,
+          added: v.added
+        };
+      }),
+      videoIds: p.videos.map(function (v) {
+        return v.id;
+      }),
+      order: order,
+      createdAt: p.created,
+      updatedAt: p.updated
+    };
+    if (p.source) {
+      rec.youtubePlaylistId = p.source.listId;
+      rec.importedAt = p.source.importedAt;
+    }
+    if (p.smart) rec.smart = p.smart;
+    return rec;
+  }
+  /** playlists record -> the raw memory shape (cleaned afterwards by cleanPlaylists). */
+  function fromRecord(r) {
+    if (!r || typeof r !== "object") return null;
+    var videos = (Array.isArray(r.videos) ? r.videos.slice() : []).sort(function (a, b) {
+      return (Number(a && a.position) || 0) - (Number(b && b.position) || 0);
+    });
+    var out = {
+      id: r.id,
+      name: r.title,
+      description: r.description,
+      created: r.createdAt,
+      updated: r.updatedAt,
+      videos: videos.map(function (v) {
+        return {
+          id: v && v.videoId,
+          title: v && v.title,
+          channel: v && v.channel,
+          duration: v && v.durationSec ? clock(v.durationSec) : "",
+          added: v && v.added
+        };
+      })
+    };
+    if (r.youtubePlaylistId) out.source = { type: "youtube", listId: r.youtubePlaylistId, importedAt: r.importedAt };
+    if (r.smart) out.smart = r.smart;
+    return out;
+  }
+  /* IndexedDB hands records back sorted by id, so each record keeps its list position in `order`. */
+  function fromRecords(rows) {
+    var sorted = rows.slice().sort(function (a, b) {
+      var oa = typeof a.order === "number" ? a.order : 1e9,
+        ob = typeof b.order === "number" ? b.order : 1e9;
+      return oa - ob || String(a.createdAt).localeCompare(String(b.createdAt));
+    });
+    return cleanPlaylists(sorted.map(fromRecord));
+  }
+
   function load() {
-    var raw = null;
+    playlists = fromRecords(AQ.db.initial("playlists"));
+    storageOk = AQ.db.available() || AQ.db.name() === null;
+    if (playlists.length) return;
+    // Playlists an older version kept in localStorage move into IndexedDB once.
+    var raw;
     try {
-      raw = AQ.storage.get(KEY);
+      raw = AQ.storage.get(OLD_KEY);
     } catch {
-      storageOk = false;
+      raw = null;
     }
-    if (raw == null) {
-      // Key absent (or storage unreadable): a new account starts with an empty workspace.
-      playlists = [];
-      return;
-    }
+    if (raw == null) return;
     try {
       playlists = cleanPlaylists(JSON.parse(raw));
     } catch {
       playlists = [];
     }
+    persist().then(function (ok) {
+      if (!ok) return;
+      try {
+        AQ.storage.remove(OLD_KEY);
+      } catch {
+        /* storage blocked */
+      }
+    });
   }
+  /* Saves every playlist in one transaction (they are small), which also drops deleted ones.
+     Saves run one after the other, so an older snapshot can never overwrite a newer one. */
+  var saving = Promise.resolve(true);
   function persist() {
-    try {
-      AQ.storage.set(KEY, JSON.stringify(playlists));
-      storageOk = true;
-      return true;
-    } catch {
-      storageOk = false;
-      return false;
-    }
+    var recs = playlists.map(toRecord);
+    saving = saving.then(function () {
+      return AQ.db.replace("playlists", recs).then(
+        function () {
+          if (!storageOk) {
+            storageOk = true;
+            emit();
+          }
+          return true;
+        },
+        function (err) {
+          storageOk = false;
+          quotaFull = AQ.db.isQuotaError(err);
+          emit();
+          return false;
+        }
+      );
+    });
+    return saving;
   }
   // Called after every write: save, then tell every subscriber (app.js re-renders the screen).
   function changed() {
     persist();
-    listeners.slice().forEach(function (fn) {
-      try {
-        fn();
-      } catch {
-        /* keep going */
-      }
-    });
+    emit();
   }
 
-  // another tab changed the data: reload and tell the UI
-  window.addEventListener("storage", function (e) {
-    if (e.key !== AQ.storage.key(KEY)) return;
-    try {
-      playlists = e.newValue == null ? [] : cleanPlaylists(JSON.parse(e.newValue));
-    } catch {
-      return;
-    }
-    listeners.slice().forEach(function (fn) {
-      try {
-        fn();
-      } catch {
-        /* ignore */
-      }
-    });
+  // another tab of this account changed the data: read it again and tell the UI
+  AQ.db.onChange(function (stores, fromOtherTab) {
+    if (!fromOtherTab) return;
+    if (stores.indexOf("playlists") >= 0)
+      AQ.db.getAll("playlists").then(function (rows) {
+        playlists = fromRecords(rows);
+        emit();
+      });
+    if (stores.indexOf("progress") >= 0)
+      AQ.db.getAll("progress").then(function (rows) {
+        watch = watchFromRecords(rows);
+        emit();
+      });
   });
 
   // ===== 3. queries =====
   /**
    * @returns {Array<object>} Every playlist, in display order. Treat it as read-only: change data through the
-   *   write functions so the change is saved, synced and shown.
+   *   write functions so the change is saved and shown.
    */
   function all() {
     return playlists;
@@ -219,7 +295,10 @@
   }
 
   // ===== 4. playlist CRUD =====
+  /* A random UUID (lowercase, so it matches PLAYLIST_ID_RE); a name slug only where randomUUID is missing
+     (plain-http pages that are not localhost). */
   function newId(name) {
+    if (window.crypto && typeof crypto.randomUUID === "function") return crypto.randomUUID();
     var base =
       name
         .toLowerCase()
@@ -256,7 +335,6 @@
     };
     playlists.push(p);
     changed();
-    remote("create", p);
     return p;
   }
   /**
@@ -298,7 +376,6 @@
     if (src) p.source = src;
     playlists.push(p);
     changed();
-    remote("create", p);
     return { playlist: p, added: vids.length, skipped: skipped };
   }
   /**
@@ -318,7 +395,6 @@
       .slice(0, LIMITS.description);
     p.updated = new Date().toISOString();
     changed();
-    remote("update", id, p.name, p.description);
     return true;
   }
   /**
@@ -331,7 +407,6 @@
     if (i < 0) return false;
     playlists.splice(i, 1);
     changed();
-    remote("remove", id);
     return true;
   }
 
@@ -354,7 +429,6 @@
     p.videos.splice(i, 0, v);
     touch(p);
     changed();
-    remote("addVideo", pid, v, i === p.videos.length - 1 ? undefined : i);
     return v;
   }
   /**
@@ -371,7 +445,6 @@
     p.videos.splice(i, 1);
     touch(p);
     changed();
-    remote("removeVideo", pid, vid);
     return true;
   }
   /**
@@ -397,7 +470,6 @@
     p.videos[i] = next;
     touch(p);
     changed();
-    remote("updateVideo", pid, vid, next);
     return true;
   }
   /**
@@ -414,18 +486,11 @@
     p.videos.splice(to, 0, p.videos.splice(from, 1)[0]);
     touch(p);
     changed();
-    remote(
-      "moveVideo",
-      pid,
-      p.videos.map(function (x) {
-        return x.id;
-      })
-    );
     return true;
   }
 
   /**
-   * Register a function called after every change (local writes, other tabs, server sync).
+   * Register a function called after every change (local writes, other tabs, an import).
    * @param {function(): void} fn
    */
   function subscribe(fn) {
@@ -433,12 +498,12 @@
   }
 
   /* ----- watch progress: the real playback position per video -----
-     localStorage `aq.watch.v1` = { videoId: { pos, dur, done, updated } }   (seconds; done = >= 95% or ended)
+     In memory: { videoId: { pos, dur, done, updated } } (seconds; done = >= 95% or ended; updated in ms).
+     In IndexedDB: progress records { videoId, positionSec, durationSec, completed, updatedAt }.
      Memory is the source of truth and storage failures are swallowed, so playback never breaks because
-     storage is full or blocked. Progress is time-based: watched seconds / total seconds.
-     The legacy `aq.watched.v1` key (a list of ids that were merely opened) is deleted, not treated as finished. */
-  var WATCH_KEY = "aq.watch.v1",
-    OLD_WATCHED_KEY = "aq.watched.v1",
+     storage is full or blocked. Progress is time-based: watched seconds / total seconds. */
+  var OLD_WATCH_KEY = "aq.watch.v1",
+    OLDER_WATCHED_KEY = "aq.watched.v1",
     DONE_AT = 0.95;
   var watch = {};
 
@@ -458,38 +523,77 @@
     });
     return out;
   }
-  function persistWatch() {
-    try {
-      AQ.storage.set(WATCH_KEY, JSON.stringify(watch));
-      return true;
-    } catch {
-      return false;
-    }
+  function watchFromRecords(rows) {
+    var obj = {};
+    rows.forEach(function (r) {
+      if (r && typeof r.videoId === "string")
+        obj[r.videoId] = { pos: r.positionSec, dur: r.durationSec, done: r.completed, updated: r.updatedAt };
+    });
+    return cleanWatch(obj);
+  }
+  function watchRecord(id, r) {
+    r = r || watch[id];
+    return { videoId: id, positionSec: r.pos, durationSec: r.dur, completed: r.done, updatedAt: r.updated };
+  }
+  function persistWatch(ids) {
+    var recs = ids
+      .filter(function (id) {
+        return watch[id];
+      })
+      .map(function (id) {
+        return watchRecord(id);
+      });
+    if (!recs.length) return;
+    AQ.db.put("progress", recs).catch(function () {
+      /* storage blocked or full: progress stays in memory */
+    });
   }
   (function loadWatch() {
+    watch = watchFromRecords(AQ.db.initial("progress"));
+    var old;
     try {
-      watch = cleanWatch(JSON.parse(AQ.storage.get(WATCH_KEY) || "{}"));
+      old = AQ.storage.get(OLD_WATCH_KEY);
+      AQ.storage.remove(OLDER_WATCHED_KEY); // only ever meant "opened once": dropped, not treated as finished
     } catch {
-      watch = {};
+      old = null;
     }
-    // the legacy `aq.watched.v1` list only meant "opened once", not "finished": drop it instead of marking videos done
+    if (old == null) return;
+    // progress an older version kept in localStorage moves into IndexedDB once (the newer record wins)
+    var legacy = {};
     try {
-      AQ.storage.remove(OLD_WATCHED_KEY);
-      persistWatch();
+      legacy = cleanWatch(JSON.parse(old));
     } catch {
-      /* storage unavailable */
+      legacy = {};
     }
+    var moved = [];
+    Object.keys(legacy).forEach(function (id) {
+      if (!watch[id] || legacy[id].updated > watch[id].updated) {
+        watch[id] = legacy[id];
+        moved.push(id);
+      }
+    });
+    var write = moved.length
+      ? AQ.db.put(
+          "progress",
+          moved.map(function (id) {
+            return watchRecord(id);
+          })
+        )
+      : Promise.resolve();
+    write.then(
+      function () {
+        try {
+          AQ.storage.remove(OLD_WATCH_KEY);
+        } catch {
+          /* storage blocked */
+        }
+      },
+      function () {
+        /* kept in localStorage for the next try */
+      }
+    );
   })();
 
-  window.addEventListener("storage", function (e) {
-    if (e.key !== AQ.storage.key(WATCH_KEY)) return;
-    try {
-      watch = cleanWatch(JSON.parse(e.newValue || "{}"));
-    } catch {
-      return;
-    }
-    emit();
-  });
   function emit() {
     listeners.slice().forEach(function (fn) {
       try {
@@ -576,8 +680,7 @@
       r.done = false;
     }
     r.updated = Date.now();
-    persistWatch();
-    remote("watch", id, r);
+    persistWatch([id]);
     if (opts && opts.notify) emit();
     return watchInfo(id);
   }
@@ -598,11 +701,9 @@
       if (k >= 0 && !AQ.util.parseDuration(p.videos[k].duration)) {
         p.videos[k].duration = AQ.util.normDuration(clock(sec));
         touched = true;
-        remote("updateVideo", p.id, id, p.videos[k]);
       }
     });
-    persistWatch();
-    remote("watch", id, r);
+    persistWatch([id]);
     if (touched) persist();
     if (opts && opts.notify) emit();
   }
@@ -678,39 +779,39 @@
     return wTxt + " of " + h(pr.totalSec) + (pr.unknown ? "+" : "");
   }
 
-  // ===== 6. sync with the API (called by api.js) =====
+  // ===== 6. smart arrange results and re-reading =====
   /**
-   * Everything the server needs for a full import.
-   * @returns {{playlists: Array<object>, progress: object}}
+   * Keep (or clear) the Smart arrange result of a playlist with the playlist itself.
+   * Saved silently: the Smart arrange panel repaints itself.
+   * @param {string} pid Playlist id.
+   * @param {object|null} smart { order, groups, result, provider, model, usage, sig, createdAt } or null.
+   * @returns {boolean} False when the playlist is unknown.
    */
-  function exportState() {
-    return { playlists: playlists, progress: watch };
+  function setSmart(pid, smart) {
+    var p = get(pid);
+    if (!p) return false;
+    if (smart && typeof smart === "object") p.smart = JSON.parse(JSON.stringify(smart));
+    else delete p.smart;
+    persist();
+    return true;
   }
   /**
-   * Adopt the server's playlists and progress. They are sanitised like anything read from storage; for each
-   * video the newer watch record (local or server) wins. Subscribers are told only when something changed.
-   * @param {Array<object>} pls Playlists from the server.
-   * @param {object} prog Watch records from the server, keyed by video id.
+   * Read IndexedDB again and re-render (after "Import my data" wrote new records).
+   * @returns {Promise<void>}
    */
-  function applyRemote(pls, prog) {
-    var np = cleanPlaylists(pls),
-      nw = cleanWatch(prog);
-    Object.keys(watch).forEach(function (id) {
-      if (!nw[id] || watch[id].updated > nw[id].updated) nw[id] = watch[id];
+  function reload() {
+    return Promise.all([AQ.db.getAll("playlists"), AQ.db.getAll("progress")]).then(function (rs) {
+      playlists = fromRecords(rs[0]);
+      watch = watchFromRecords(rs[1]);
+      emit();
     });
-    var diff = JSON.stringify(np) !== JSON.stringify(playlists) || JSON.stringify(nw) !== JSON.stringify(watch);
-    playlists = np;
-    watch = nw;
-    persist();
-    persistWatch();
-    if (diff) emit();
   }
 
   load();
 
   AQ.store = {
-    exportState: exportState,
-    applyRemote: applyRemote,
+    setSmart: setSmart,
+    reload: reload,
     LIMITS: LIMITS,
     all: all,
     get: get,
@@ -738,9 +839,13 @@
       emit();
     },
     subscribe: subscribe,
-    /** @returns {boolean} False while localStorage cannot be written (changes then live only in memory). */
+    /** @returns {boolean} False while the browser database cannot be written (changes then live only in memory). */
     storageOk: function () {
       return storageOk;
+    },
+    /** @returns {boolean} True when the last failed write failed because the browser's storage is full. */
+    storageFull: function () {
+      return !storageOk && quotaFull;
     }
   };
 })();
