@@ -228,16 +228,18 @@ def register_routes(app: Flask, state: State) -> None:
 
     @app.post("/api/ask")
     def ask() -> Response | tuple[Response, int]:
-        """POST /api/ask {question, provider, api_key?, model?, jobs:[{job_id, video_id, title}]}.
+        """POST /api/ask {question, provider, api_key?, model?, notes:[{video_id, title, notes}]}.
 
-        Answers a question from the user's own finished notes. Called only by aq-api, which picks
-        the jobs (so only that user's notes are read). ``api_key`` null means the server's key.
+        Answers a question from the notes the API sends inline (the browser's own copies; ``notes`` is
+        the validated notes object). The older form ``jobs:[{job_id, video_id, title}]`` still works.
+        ``api_key`` null means the server's key. At most 20 inline notes and 5 MB, else 413.
         -> 200 {answer, found, citations:[{video_id, title, heading, start_sec}], used_notes, provider}
         Errors: 400 invalid input, 422 {error, kind} for a bad key / quota / network.
         Privacy: neither the key nor the question is logged, only lengths and counts.
         """
         from notes_engine import assistant
 
+        request.max_content_length = current_app.config["MAX_RENDER_BYTES"]  # inline notes need room
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return bad("Send a JSON body with a question.")
@@ -268,11 +270,26 @@ def register_routes(app: Flask, state: State) -> None:
             if j.get("title") is not None and not isinstance(j.get("title"), str):
                 return bad("A title must be text.")
         jobs = [{**j, "title": (j.get("title") or "")[:200]} for j in jobs]
+        inline = data.get("notes")
+        if inline is not None:
+            if not isinstance(inline, list) or not all(isinstance(n, dict) for n in inline):
+                return bad("Send the notes as a list of {video_id, title, notes}.")
+            if len(inline) > assistant.MAX_INLINE_NOTES:
+                return bad(f"Ask about at most {assistant.MAX_INLINE_NOTES} notes at a time.", 413)
+            for n in inline:
+                vid = n.get("video_id")
+                if vid not in (None, "") and not (isinstance(vid, str) and VIDEO_ID_RE.match(vid)):
+                    return bad("A video id looks invalid.")
+                if n.get("title") is not None and not isinstance(n.get("title"), str):
+                    return bad("A title must be text.")
+                if not isinstance(n.get("notes"), dict):
+                    return bad("Every item needs its notes object.")
+            inline = [{**n, "title": (n.get("title") or "")[:200]} for n in inline]
 
         # no key at all is only an error once there is something to ask the model about
         api_key = api_key or server_key(provider)
         try:
-            result = assistant.answer_question(question, provider, api_key, model, jobs, state.output_dir)
+            result = assistant.answer_question(question, provider, api_key, model, jobs, state.output_dir, notes=inline)
         except assistant.AskError as e:
             log.info("ask (%s): failed, kind=%s", provider, e.kind)
             return jsonify(error=redact(str(e), (api_key,))[:300], kind=e.kind), 422
@@ -280,10 +297,10 @@ def register_routes(app: Flask, state: State) -> None:
             log.error("ask crashed (%s): %s", provider, type(e).__name__)
             return jsonify(error="Couldn't answer right now. Please try again.", kind="other"), 422
         log.info(
-            "ask (%s): question_len=%d jobs=%d used=%d found=%s citations=%d",
+            "ask (%s): question_len=%d notes=%d used=%d found=%s citations=%d",
             provider,
             len(question),
-            len(jobs),
+            len(inline) if inline is not None else len(jobs),
             result["used_notes"],
             result["found"],
             len(result["citations"]),
