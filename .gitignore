@@ -44,6 +44,13 @@ apps/worker/backend/.env
 
 # Local model weights (several GB)
 models/
+.run/
+**/.cache/
+**/.tmp/
+
+# #61: notes cache (F4 LNA_CACHE_DIR) and devlogs, explicit
+lecture-notes-ai/backend/output/cache/
+aq-api/data/devlogs/
 
 # Browser automation output (screenshots, snapshots, downloads)
 .playwright-mcp/
@@ -57,6 +64,8 @@ models/
 /docs/PLAN.md
 /docs/AGENT_JOURNAL.md
 /docs/team-architecture-notes.md
+# Internal team workspace (kept on the development machine only)
+/docs/ARCHITECTURE.md
 /docs/daily/
 /docs/qa/
 /docs/client/
