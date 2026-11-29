@@ -1,11 +1,18 @@
 /* assistant.js - /api/v1/ai/ask : ask a question and get an answer from your own notes, with links to the lectures.
 
-   What:  POST /ai/ask {question, playlistId?} -> {answer, found, citations, usedNotes, provider}
+   What:  POST /ai/ask {question, provider?, model?, context: [{videoId, title, notes, playlistId?}]} + X-AQ-AI-Key
+          -> {answer, found, citations, usedNotes, provider}
+          The notes live in the user's browser, which sends the ones it wants searched (body up to 2 MB).
    Safety: heavy rate limit (each call spends the user's provider quota); answers are never cached;
-          the question is never logged.
-   How it fits: mounted in routes/index.js; the logic lives in services/assistant-service.js.
+          the question and the notes are never logged.
+   How it fits: mounted in routes/index.js BEFORE the shared JSON parser, because it needs its own 2 MB limit.
+          The logic lives in services/assistant-service.js.
    Read next: services/assistant-service.js */
-import { Router } from "express";
+import express, { Router } from "express";
+import { readAiKeys } from "../utils/ai-key-headers.js";
+
+/** Body limit for a question with the notes to search (a notes JSON is roughly 50-300 KB). */
+const ASK_BODY_LIMIT = "2mb";
 
 /**
  * @param {object} assistant  the assistant service (services/assistant-service.js)
@@ -16,16 +23,15 @@ export function assistantRoutes(assistant, heavyLimiter) {
   const router = Router();
 
   /**
-   * POST /ai/ask {question: 1-500 chars, playlistId?: slug}
-   * -> 200 {answer, found, citations: [{videoId, title, heading, startSec, url}], usedNotes, provider}.
-   * With no ready notes: 200 with found false (no model call).
-   * Errors: 400 bad input, 404 unknown playlist, 409 ai_key_required, 422 {error, kind} key or quota problem,
-   * 429 busy, 502 py_offline.
+   * POST /ai/ask -> 200 {answer, found, citations: [{videoId, title, heading, startSec, url}], usedNotes, provider}.
+   * With no notes in context: 200 with found false (no model call).
+   * Errors: 400 bad input / insecure_transport, 409 ai_key_required, 413 too large, 422 {error, kind} key or quota
+   * problem, 429 busy, 502 py_offline.
    */
-  router.post("/ai/ask", heavyLimiter, async (req, res) => {
+  router.post("/ai/ask", heavyLimiter, express.json({ limit: ASK_BODY_LIMIT }), async (req, res) => {
     // Answers quote the user's private notes: never let a browser or proxy keep them.
     res.set("Cache-Control", "no-store");
-    res.json(await assistant.ask(req.user, req.body));
+    res.json(await assistant.ask(req.body, readAiKeys(req)));
   });
 
   return router;

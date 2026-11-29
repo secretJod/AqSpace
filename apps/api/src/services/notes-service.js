@@ -1,172 +1,77 @@
-/* notes-service.js - lecture notes for a video: start them, follow progress, serve the files.
+/* notes-service.js - lecture notes for a video: look them up in the shared cache, start them, follow progress.
 
-   What:  the Python worker generates the notes; this service remembers each job per user and video
-          in the `notes_jobs` table so finished notes are reused by the user who made them.
-   How it fits: routes/notes.js calls status() / list() / start() / file(), always with the signed-in user.
+   What:  a stateless proxy to the worker. The worker owns the content-addressed notes cache and is the only
+          job tracker; this service keeps nothing per user and has no table.
+            - the cache key is computed only by the worker (GET /api/cache/key); this service never hashes;
+            - a cached file is streamed to the browser byte for byte (gzip, no Content-Encoding);
+            - a job is found by its cache key (GET /api/jobs?cache_key=), so it survives an API restart and two
+              users asking for the same video share one job.
+   How it fits: routes/notes.js calls status() / start() / cachedFile() / renderedFile() / draft() / renderPdf().
    Rules:
-     - notes are private: every lookup is scoped to the owner (notes_jobs.user_id). Another user's job
-       looks exactly like no job (state "none" / 404) and never shows up in list();
-     - one live job (queued / running / done) per user and video (a partial unique index in the DB +
-       an in-process lock keyed by user and video). Two users who make notes for the same video each
-       get their own worker job;
-     - start(): a ready video returns immediately (cached); a running one returns its progress;
-       otherwise a new job is started in the worker;
-     - jobs on the local model can run for hours (24h videos): nothing here expires or times out a
-       queued/running record by age. pyTimeoutMs is only the per-request HTTP timeout;
-     - worker job ids are lost when the worker restarts. For a queued/running record a 404 re-submits
-       the same video (the worker resumes from its per-video chunk checkpoints) up to maxAutoResumes
-       times, then the record becomes an error. A 404 for a ready record (files gone) still marks it
-       "expired" (a new job may then be started);
-     - progress messages carry "(chunk i/N)" when the worker reports chunk counters;
-     - a new (or resumed) job uses the owner's provider + key for task "notes" (ai.resolve: the user's
-       own key, else the worker's server key, else 409 ai_key_required). Cached notes never need a key;
-     - while a job runs, `pages` counts the notebook pages finished so far; file(..., "draft") streams
-       that live preview, again only to the job's owner.
-   States: DB status queued/running/done/error/expired -> UI state queued/running/ready/error/none.
-   Read next: services/smart-service.js */
+     - a cache hit never needs an AI key and never calls a model;
+     - a miss needs the user's key (X-AQ-AI-Key) or a worker server key for the provider, else 409 ai_key_required;
+     - keys go to the worker only in the JSON body of POST /api/jobs and are never kept here;
+     - a worker restart loses running jobs: status() then says "none" and the browser posts again with its key
+       (the worker resumes from its per-video chunk checkpoints).
+   States: none / queued / running / ready (in the shared cache) / error.
+   Read next: routes/notes.js */
 import { HttpError } from "../utils/http-errors.js";
-import { JOB_ID_RE } from "../utils/validate.js";
-import { nowIso } from "../utils/time.js";
-import { short, createKeyedLock, inProgressFields, startFailedError } from "./job-helpers.js";
+import { CACHE_KEY_RE, JOB_ID_RE, isObj } from "../utils/validate.js";
+import { scrubKeys } from "../utils/ai-key-headers.js";
+import { short, startFailedError } from "./job-helpers.js";
 
-const PUBLIC_STATE = { queued: "queued", running: "running", done: "ready", error: "error", expired: "none" };
-const EXPIRED_MESSAGE = "Notes expired - generate again";
+const JOB_STATE = { queued: "queued", running: "running", done: "ready", error: "error" };
+/** Rendering a PDF from a body can take a while for long notes. */
+const RENDER_TIMEOUT_MS = 120_000;
 
 /**
  * Builds the notes service.
  *
  * @param {object} deps
- * @param {import("node:sqlite").DatabaseSync} deps.db
- * @param {object} deps.repo     the repository
- * @param {object} deps.py       the worker client (services/worker-client.js)
- * @param {object} deps.ai       the AI keys service (services/ai-keys-service.js): resolve(user, task)
- * @param {object} deps.config   uses config.notes timings and config.requireMembership
- * @param {() => number} [deps.clock]  current time in ms
- * @param {Function | null} [deps.onChange]  onChange(kind, ids, before, after) after every row change
+ * @param {object} deps.py      the worker client (services/worker-client.js)
+ * @param {object} deps.ai      the AI keys service: requireKey(provider, apiKey, task) and defaults
+ * @param {object} deps.config  uses config.notes.pyTimeoutMs
+ * @param {Function | null} [deps.onChange]  onChange(kind, ids, before, after) when a job changes state
  *        (the dev tracker records these as job events)
- * @returns {{ status: Function, list: Function, start: Function, file: Function }}
+ * @returns {{ status: Function, start: Function, cachedFile: Function, renderedFile: Function, draft: Function,
+ *            renderPdf: Function }}
  */
-export function createNotesService({ db, repo, py, ai, config, clock = Date.now, onChange = null }) {
-  const timings = config.notes;
-  const withLock = createKeyedLock(); // key: lockKey(userId, videoId)
-  const lockKey = (userId, videoId) => `${userId}:${videoId}`;
+export function createNotesService({ py, ai, config, onChange = null }) {
+  const timeout = config.notes.pyTimeoutMs;
+  const lastSeen = new Map(); // cacheKey -> last job snapshot, only to report state changes to onChange
 
   // -------------------------------------------------------------------------
-  // 1. Reading and writing notes_jobs rows (always scoped to the owning user)
+  // 1. Asking the worker
   // -------------------------------------------------------------------------
 
-  const findLiveRow = (userId, videoId) =>
-    db
-      .prepare("SELECT * FROM notes_jobs WHERE user_id = ? AND video_id = ? AND status IN ('queued','running','done')")
-      .get(userId, videoId) || null;
-  const findLastRow = (userId, videoId) =>
-    db
-      .prepare("SELECT * FROM notes_jobs WHERE user_id = ? AND video_id = ? ORDER BY id DESC LIMIT 1")
-      .get(userId, videoId) || null;
-  const findRowById = (id) => db.prepare("SELECT * FROM notes_jobs WHERE id = ?").get(id);
+  /** Worker answers that mean "the shared cache cannot be reached right now". */
+  const cacheDown = () => new HttpError(503, "Shared notes are unavailable right now.", { code: "cache_unavailable" });
 
-  /** Updates the given columns (and updated_at) of one row, then tells onChange. */
-  function updateRow(id, fields) {
-    const columns = Object.keys(fields);
-    const before = onChange && findRowById(id);
-    db.prepare(`UPDATE notes_jobs SET ${columns.map((c) => c + " = ?").join(", ")}, updated_at = ? WHERE id = ?`).run(
-      ...columns.map((c) => fields[c]),
-      nowIso(),
-      id
-    );
-    if (onChange) {
-      const after = findRowById(id);
-      onChange("notes", { videoId: after.video_id }, before, after);
+  /** {cacheKey, formatVersion, language, cached} for a video and language. */
+  async function lookup(videoId, language) {
+    const q = new URLSearchParams({ video_id: videoId, language });
+    const answer = await py.json(`/api/cache/key?${q}`, { timeout });
+    const data = isObj(answer.json) ? answer.json : {};
+    if (answer.status === 400) {
+      const code = data.code === "invalid_language" ? "invalid_language" : "invalid_video_id";
+      throw new HttpError(400, short(data.error) || "Invalid video or language.", { code });
     }
-  }
-
-  const markExpired = (row) => updateRow(row.id, { status: "expired", message: EXPIRED_MESSAGE, checked_at: clock() });
-
-  /** Row -> what the UI sees. No row -> state "none". */
-  function toPublic(videoId, row, extra = {}) {
-    if (!row)
-      return { videoId, state: "none", pct: 0, stage: "", message: "", error: "", jobId: null, pages: 0, ...extra };
-    const state = PUBLIC_STATE[row.status];
+    if (answer.status !== 200 || !CACHE_KEY_RE.test(String(data.cache_key || ""))) {
+      throw new HttpError(502, `The notes service answered with status ${answer.status}.`);
+    }
     return {
-      videoId,
-      state,
-      pct: state === "ready" ? 100 : row.pct,
-      stage: row.stage,
-      message: row.message,
-      error: row.error,
-      jobId: row.status === "expired" ? null : row.job_id,
-      resumes: row.resumes || 0,
-      pages: state === "running" ? row.pages || 0 : 0, // live preview pages (draft) while running
-      ...extra
+      cacheKey: data.cache_key,
+      formatVersion: String(data.format_version ?? ""),
+      language: typeof data.language === "string" ? data.language : language,
+      cached: data.cached === true
     };
   }
 
-  // -------------------------------------------------------------------------
-  // 2. Asking the worker
-  // -------------------------------------------------------------------------
-
-  const maxResumes = () => (Number.isInteger(timings.maxAutoResumes) ? timings.maxAutoResumes : 3);
-
-  /**
-   * The worker request body for a video, with the owner's provider and (when they saved one) their key.
-   * The key is decrypted just for this request and never stored or logged here.
-   * Throws 409 ai_key_required when neither the user nor the worker has a key for the provider.
-   */
-  async function jobBody(userId, videoId) {
-    const { provider, apiKey } = await ai.resolve({ id: userId }, "notes");
-    const body = { url: "https://www.youtube.com/watch?v=" + videoId, provider };
-    if (apiKey) body.api_key = apiKey;
-    return body;
-  }
-
-  /** The worker lost a queued/running job (restart): submit the same video again so it resumes from its checkpoints. */
-  function resume(row) {
-    return withLock(lockKey(row.user_id, row.video_id), async () => {
-      const cur = findRowById(row.id);
-      if (cur.job_id !== row.job_id || (cur.status !== "queued" && cur.status !== "running")) return cur; // already handled
-      if (cur.resumes >= maxResumes()) {
-        const msg = `The notes service restarted ${cur.resumes + 1} times during this job. Generate the notes again.`;
-        updateRow(cur.id, {
-          status: "error",
-          error: msg,
-          message: "Stopped after repeated restarts",
-          checked_at: clock()
-        });
-        return findRowById(cur.id);
-      }
-      let body;
-      try {
-        body = await jobBody(cur.user_id, cur.video_id);
-      } catch (err) {
-        // The owner removed their key since the job started: stop with the same explanation start() gives.
-        const msg = short(err.message);
-        updateRow(cur.id, { status: "error", error: msg, message: short(msg, 160), checked_at: clock() });
-        return findRowById(cur.id);
-      }
-      let answer;
-      try {
-        answer = await py.json("/api/jobs", { method: "POST", timeout: timings.pyTimeoutMs, body });
-      } catch {
-        return cur;
-      } // worker down again: try on the next poll
-      if (answer.status === 202 && answer.json && JOB_ID_RE.test(String(answer.json.job_id || ""))) {
-        updateRow(cur.id, {
-          job_id: answer.json.job_id,
-          status: "queued",
-          resumes: cur.resumes + 1,
-          stage: "resume",
-          message: "Resuming after restart",
-          checked_at: clock()
-        });
-      } else if (answer.status === 429 || answer.status >= 500) {
-        updateRow(cur.id, { message: "Waiting to resume after restart", checked_at: clock() }); // busy / failing: retry on a later poll
-      } else {
-        const msg =
-          short(answer.json && answer.json.error) || `The notes service refused to resume (status ${answer.status}).`;
-        updateRow(cur.id, { status: "error", error: msg, message: short(msg, 160), checked_at: clock() });
-      }
-      return findRowById(cur.id);
-    });
+  /** The worker's running (or just finished) job for a cache key, or null. Network trouble -> null as well. */
+  async function findJob(cacheKey) {
+    const answer = await py.json(`/api/jobs?cache_key=${cacheKey}`, { timeout });
+    if (answer.status !== 200 || !isObj(answer.json) || !JOB_ID_RE.test(String(answer.json.job_id || ""))) return null;
+    return answer.json;
   }
 
   /** "message (chunk i/N)" when the worker reports chunk counters that its message does not already show. */
@@ -174,189 +79,204 @@ export function createNotesService({ db, repo, py, ai, config, clock = Date.now,
     const msg = short(job.message, 160);
     const i = Number(job.chunk),
       n = Number(job.chunks);
-    if (
-      job.chunk == null ||
-      job.chunks == null ||
-      !Number.isInteger(i) ||
-      !Number.isInteger(n) ||
-      n <= 0 ||
-      i < 0 ||
-      i > n ||
-      /\d+\s*\/\s*\d+/.test(msg)
-    )
-      return msg;
+    const counters = job.chunk != null && job.chunks != null && Number.isInteger(i) && Number.isInteger(n);
+    if (!counters || n <= 0 || i < 0 || i > n || /\d+\s*\/\s*\d+/.test(msg)) return msg;
     const tag = `chunk ${i}/${n}`;
     return msg ? `${msg.slice(0, 160 - tag.length - 3)} (${tag})` : tag;
   }
 
-  /** Ask the worker how a queued/running job is doing (throttled). Network trouble keeps the record as it is. */
-  async function refresh(row) {
-    if (clock() - row.checked_at < timings.pollMinMs) return row;
-    let answer;
-    try {
-      answer = await py.json(`/api/jobs/${row.job_id}`);
-    } catch {
-      return row;
+  /** Public status JSON: {videoId, language, cacheKey, state, pct, stage, message, error, jobId, pages}. */
+  function toPublic(videoId, key, job, extra = {}) {
+    const base = { videoId, language: key.language, cacheKey: key.cacheKey, formatVersion: key.formatVersion };
+    if (key.cached) {
+      return { ...base, state: "ready", pct: 100, stage: "", message: "Notes ready", error: "", jobId: null, pages: 0 };
     }
-    if (answer.status === 404) return resume(row);
-    if (answer.status !== 200 || !answer.json) return row;
-
-    const job = answer.json;
-    if (job.status === "done") {
-      updateRow(row.id, {
-        status: "done",
-        pct: 100,
-        stage: "pdf",
-        message: "Notes ready",
-        error: "",
-        checked_at: clock()
-      });
-    } else if (job.status === "error") {
-      updateRow(row.id, {
-        status: "error",
-        error: short(job.error || "The notes engine reported an error."),
-        message: short(job.error || "Error"),
-        checked_at: clock()
-      });
-    } else {
-      const pages = Number(job.pages);
-      updateRow(row.id, {
-        ...inProgressFields(row, job, clock),
-        message: progressMessage(job),
-        pages: Number.isFinite(pages) ? Math.max(row.pages || 0, Math.min(100, Math.round(pages))) : row.pages || 0
-      });
-    }
-    return findRowById(row.id);
+    if (!job)
+      return { ...base, state: "none", pct: 0, stage: "", message: "", error: "", jobId: null, pages: 0, ...extra };
+    const state = JOB_STATE[job.status] || "queued";
+    const pct = Number(job.pct);
+    const pages = Number(job.pages);
+    return {
+      ...base,
+      state,
+      pct: state === "ready" ? 100 : Number.isFinite(pct) ? Math.max(0, Math.min(100, Math.round(pct))) : 0,
+      stage: short(job.stage, 20),
+      message: state === "error" ? short(job.error || "Error", 160) : progressMessage(job),
+      error: state === "error" ? short(job.error || "The notes engine reported an error.") : "",
+      jobId: job.job_id,
+      pages: state === "running" && Number.isFinite(pages) ? Math.max(0, Math.min(100, Math.round(pages))) : 0,
+      ...extra
+    };
   }
 
-  /** A ready record: make sure the worker still has the files (definitive 404 -> expired). Checked at most every verifyMs. */
-  async function verify(row) {
-    if (clock() - row.checked_at < timings.verifyMs) return row;
-    try {
-      const res = await py.raw(`/api/jobs/${row.job_id}/notes.html`, { method: "HEAD", timeout: timings.pyTimeoutMs });
-      await res.body?.cancel();
-      if (res.status === 404) markExpired(row);
-      else updateRow(row.id, { checked_at: clock() });
-      return findRowById(row.id);
-    } catch {
-      return row;
-    }
-  }
-
-  /** The user's live row for a video, brought up to date (or null). */
-  async function currentRow(userId, videoId) {
-    const row = findLiveRow(userId, videoId);
-    if (!row) return null;
-    return row.status === "done" ? verify(row) : refresh(row);
+  /** Tells the dev tracker when a job's status, stage or progress changed (no ids beyond video and job). */
+  function report(videoId, key, job) {
+    if (!onChange || !job) return;
+    const pct = job.status === "done" ? 100 : Number(job.pct) || 0;
+    const after = { job_id: job.job_id, status: job.status, stage: short(job.stage, 20), pct };
+    onChange("notes", { videoId }, lastSeen.get(key.cacheKey) || null, after);
+    if (job.status === "done" || job.status === "error") lastSeen.delete(key.cacheKey);
+    else lastSeen.set(key.cacheKey, after);
   }
 
   // -------------------------------------------------------------------------
-  // 3. Public functions (used by routes/notes.js)
+  // 2. Public functions (used by routes/notes.js)
   // -------------------------------------------------------------------------
 
   /**
-   * The user's notes status for a video, for the UI: {state: none|queued|running|ready|error, pct, stage, message,
-   * error, jobId}. Another user's notes for the same video are invisible here (state "none").
+   * The notes status for a video and language. "ready" means the notes are in the shared cache.
    *
-   * @param {{id: number}} user
-   * @param {string} videoId
+   * @param {string} videoId  a validated YouTube id
+   * @param {string} language a normalised language code
    */
-  async function status(user, videoId) {
-    const row = await currentRow(user.id, videoId);
-    if (row) return toPublic(videoId, row);
-    // Nothing live: show the last error/expiry so the UI can explain it.
-    const last = findLastRow(user.id, videoId);
-    return toPublic(videoId, last && (last.status === "error" || last.status === "expired") ? last : null);
-  }
-
-  /** The user's records that are queued / running / ready (database only, no calls to the worker). */
-  function list(user) {
-    return db
-      .prepare("SELECT * FROM notes_jobs WHERE user_id = ? AND status IN ('queued','running','done') ORDER BY id")
-      .all(user.id)
-      .map((row) => toPublic(row.video_id, row));
-  }
-
-  /** Start notes for a video. -> {started: boolean, status}. `cached` is true when nothing new was started. */
-  function start(user, videoId) {
-    if (config.requireMembership && !repo.userHasVideo(user.id, videoId)) {
-      return Promise.reject(
-        new HttpError(403, "Add this video to one of your playlists first.", { code: "not_in_playlist" })
-      );
-    }
-    return withLock(lockKey(user.id, videoId), async () => {
-      const existing = await currentRow(user.id, videoId);
-      if (existing && existing.status !== "expired" && existing.status !== "error") {
-        return { started: false, status: toPublic(videoId, existing, { cached: true }) };
-      }
-      const jobId = await startWorkerJob(user.id, videoId);
-      const id = insertJobRow(videoId, jobId, user.id);
-      if (onChange) onChange("notes", { videoId }, null, findRowById(id));
-      return { started: true, status: toPublic(videoId, findRowById(id)) };
-    });
+  async function status(videoId, language) {
+    const key = await lookup(videoId, language);
+    if (key.cached) return toPublic(videoId, key, null);
+    const job = await findJob(key.cacheKey);
+    report(videoId, key, job);
+    return toPublic(videoId, key, job);
   }
 
   /**
-   * The user's finished file for a video: a Response from the worker to stream through.
-   * Throws 404 when the user has no ready notes for it (also when only another user has).
-   * kind "draft" is the live preview of the pages finished so far, only while the user's own job runs.
+   * POST /notes/:videoId. A hit returns the cached file (no key, no model call); a running job for the same
+   * notes (any user's) is returned as it is; otherwise one worker job is started.
    *
-   * @param {{id: number}} user
    * @param {string} videoId
-   * @param {"html" | "pdf" | "draft"} kind
+   * @param {{language: string, provider?: string, model?: string}} options  validated by the route
+   * @param {{apiKey: string|null, groqKey: string|null}} keys  from the request headers
+   * @returns {Promise<{hit: {key, upstream: Response}} | {status: object}>}
+   * @throws {HttpError} 409 ai_key_required, 429 worker busy, 422 / 502 the worker refused, 503 py_offline
    */
-  async function file(user, videoId, kind) {
-    const row = findLiveRow(user.id, videoId);
-    if (kind === "draft") {
-      if (!row || row.status !== "running" || !row.pages) throw new HttpError(404, "No pages are ready yet.");
-      const res = await py.raw(`/api/jobs/${row.job_id}/draft.html`);
-      if (!res.ok) {
-        await res.body?.cancel();
-        throw new HttpError(404, "No pages are ready yet.");
+  async function start(videoId, { language, provider, model }, keys) {
+    const key = await lookup(videoId, language);
+    if (key.cached) {
+      const hit = await openCached(key);
+      if (hit) return { hit };
+    }
+    const running = await findJob(key.cacheKey);
+    if (running && (running.status === "queued" || running.status === "running")) {
+      return { status: toPublic(videoId, key, running, { cached: true }) };
+    }
+
+    const chosen = provider || ai.defaults.notes;
+    await ai.requireKey(chosen, keys.apiKey, "notes"); // a miss needs a key (or a server key)
+    const body = { url: "https://www.youtube.com/watch?v=" + videoId, provider: chosen, language: key.language };
+    if (model) body.model = model;
+    if (keys.apiKey) body.api_key = keys.apiKey;
+    if (keys.groqKey) body.groq_key = keys.groqKey;
+
+    const answer = await py.json("/api/jobs", { method: "POST", timeout, body });
+    const data = isObj(answer.json) ? answer.json : {};
+    if (answer.status === 200 && data.cached === true) {
+      // Someone else's notes reached the cache between our lookup and the start.
+      const hit = await openCached({ ...key, cached: true });
+      if (hit) return { hit };
+    }
+    if (answer.status === 429)
+      throw new HttpError(429, "The notes service is busy. Try again in a few seconds.", { retryAfter: 6 });
+    if (answer.status !== 202 || !JOB_ID_RE.test(String(data.job_id || ""))) {
+      const refused = startFailedError(answer, `The notes service answered with status ${answer.status}.`);
+      refused.message = short(scrubKeys(refused.message, keys));
+      throw refused;
+    }
+    const job = { job_id: data.job_id, status: "queued", pct: 0, stage: "", message: "Queued..." };
+    report(videoId, key, job);
+    return { status: toPublic(videoId, key, job) };
+  }
+
+  /** Opens the cached file of a key as a stream. null when it went missing; 503 when the cache is down. */
+  async function openCached(key) {
+    const upstream = await py.raw(`/api/cache/${key.cacheKey}`, { timeout });
+    if (upstream.status === 200) {
+      if (upstream.headers.get("content-encoding")) {
+        // fetch would already have decompressed it, so the bytes are no longer the stored file.
+        await upstream.body?.cancel();
+        throw new HttpError(502, "The notes service sent the notes in an unexpected encoding.");
       }
-      return res;
+      return { key, upstream };
     }
-    if (!row || row.status !== "done") throw new HttpError(404, "Notes are not ready for this video.");
-    const res = await py.raw(`/api/jobs/${row.job_id}/notes.${kind}`);
-    if (res.status === 404) {
-      await res.body?.cancel();
-      markExpired(row);
-      throw new HttpError(404, "These notes expired. Generate them again.");
-    }
+    await upstream.body?.cancel();
+    if (upstream.status === 404) return null;
+    throw cacheDown();
+  }
+
+  /**
+   * GET /notes/:videoId/file - the cached gzip envelope as a stream.
+   *
+   * @returns {Promise<{key, upstream: Response}>}
+   * @throws {HttpError} 404 not_cached, 503 cache_unavailable
+   */
+  async function cachedFile(videoId, language) {
+    const key = await lookup(videoId, language);
+    const hit = key.cached ? await openCached(key) : null;
+    if (!hit) throw new HttpError(404, "These notes are not in the shared cache.", { code: "not_cached" });
+    return hit;
+  }
+
+  /**
+   * GET /notes/:videoId/html|pdf - rendered by the worker from the cached file.
+   *
+   * @param {"html" | "pdf"} kind
+   * @returns {Promise<Response>} the worker response to stream through
+   * @throws {HttpError} 404 not_cached, 503 cache_unavailable, 502 any other worker failure
+   */
+  async function renderedFile(videoId, language, kind) {
+    const key = await lookup(videoId, language);
+    if (!key.cached) throw new HttpError(404, "These notes are not in the shared cache.", { code: "not_cached" });
+    const res = await py.raw(`/api/cache/${key.cacheKey}/notes.${kind}`, { timeout: RENDER_TIMEOUT_MS });
+    if (res.ok) return res;
+    await res.body?.cancel();
+    if (res.status === 404)
+      throw new HttpError(404, "These notes are not in the shared cache.", { code: "not_cached" });
+    if (res.status === 503) throw cacheDown();
+    throw new HttpError(502, "The notes service could not provide the file.");
+  }
+
+  /**
+   * GET /notes/:videoId/draft - the live preview of the pages finished so far while a job for these notes runs.
+   *
+   * @returns {Promise<Response>}
+   * @throws {HttpError} 404 when no job runs or no page is ready yet
+   */
+  async function draft(videoId, language) {
+    const key = await lookup(videoId, language);
+    const job = key.cached ? null : await findJob(key.cacheKey);
+    if (!job || job.status !== "running" || !Number(job.pages)) throw new HttpError(404, "No pages are ready yet.");
+    const res = await py.raw(`/api/jobs/${job.job_id}/draft.html`);
     if (!res.ok) {
       await res.body?.cancel();
-      throw new HttpError(502, "The notes service could not provide the file.");
+      throw new HttpError(404, "No pages are ready yet.");
     }
     return res;
   }
 
-  // -------------------------------------------------------------------------
-  // 4. Starting a job (helpers for start())
-  // -------------------------------------------------------------------------
-
-  /** POST /api/jobs on the worker. Returns the new job id or throws an HttpError. */
-  async function startWorkerJob(userId, videoId) {
-    const body = await jobBody(userId, videoId); // may throw 409 ai_key_required
-    const answer = await py.json("/api/jobs", { method: "POST", timeout: timings.pyTimeoutMs, body });
-    if (answer.status === 429)
-      throw new HttpError(429, "The notes service is busy. Try again in a few seconds.", { retryAfter: 6 });
-    if (answer.status !== 202 || !answer.json || !JOB_ID_RE.test(String(answer.json.job_id || ""))) {
-      throw startFailedError(answer, `The notes service answered with status ${answer.status}.`);
+  /**
+   * POST /notes/render/pdf - a PDF from a gzip envelope the browser holds (migrated or private notes).
+   * Nothing is stored.
+   *
+   * @param {Buffer} gzipBody
+   * @returns {Promise<Response>}
+   * @throws {HttpError} 400 when the worker refuses the envelope, 502 any other worker failure
+   */
+  async function renderPdf(gzipBody) {
+    const res = await py.raw("/api/render/pdf", {
+      method: "POST",
+      timeout: RENDER_TIMEOUT_MS,
+      body: gzipBody,
+      contentType: "application/gzip"
+    });
+    if (res.ok) return res;
+    let message = "";
+    try {
+      const data = await res.json();
+      message = short(data && data.error);
+    } catch {
+      /* not JSON */
     }
-    return answer.json.job_id;
+    if (res.status === 413) throw new HttpError(413, "The notes are too large to render.");
+    if (res.status >= 400 && res.status < 500) throw new HttpError(400, message || "These notes could not be read.");
+    throw new HttpError(502, "The notes service could not render the PDF.");
   }
 
-  function insertJobRow(videoId, jobId, userId) {
-    repo.ensureVideo({ id: videoId, title: "", channel: "", durationSec: 0 });
-    const now = nowIso();
-    return Number(
-      db
-        .prepare(
-          "INSERT INTO notes_jobs (user_id, video_id, job_id, status, pct, message, requested_by, created_at, updated_at, checked_at) VALUES (?, ?, ?, 'queued', 0, 'Queued...', ?, ?, ?, ?)"
-        )
-        .run(userId, videoId, jobId, userId, now, now, clock()).lastInsertRowid
-    );
-  }
-
-  return { status, list, start, file };
+  return { status, start, cachedFile, renderedFile, draft, renderPdf };
 }

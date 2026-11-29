@@ -1,21 +1,24 @@
 /* validate.js - checks and cleans data sent by clients.
 
    What:  small functions that either return a clean value or throw a 400 (HttpError).
-   How it fits: used by routes (ids in the URL) and by the repository (request bodies).
-   Read next: db/playlists-repo.js (the main user of these helpers) */
-import { bad } from "./http-errors.js";
+   How it fits: used by routes (ids in the URL, query values) and by the services (request bodies).
+   Read next: utils/ai-key-headers.js */
+import { bad, HttpError } from "./http-errors.js";
 
 // ---------------------------------------------------------------------------
 // 1. Limits and patterns
 // ---------------------------------------------------------------------------
 
-/* Size limits for user text and batches. They keep rows small and match what the UI can show. */
-export const LIMITS = { name: 60, description: 160, title: 150, channel: 80, batch: 500, maxSec: 360000 };
+/* Size limits for user text. They keep worker prompts small and match what the UI can show. */
+export const LIMITS = { name: 60, title: 150, channel: 80, maxSec: 360000 };
 
 export const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/; // a YouTube video id
-export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/; // our playlist id ("my-playlist")
 export const LIST_ID_RE = /^[A-Za-z0-9_-]{10,64}$/; // a YouTube playlist id (list=...)
 export const JOB_ID_RE = /^[a-f0-9]{32}$/; // a job id from the Python worker
+export const CACHE_KEY_RE = /^[a-f0-9]{64}$/; // a notes cache key (sha256 hex, computed only by the worker)
+export const LANGUAGE_RE = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/; // BCP 47 shape after normalisation ("en", "pt-br")
+export const PROVIDER_RE = /^[a-z0-9_-]{1,40}$/; // an AI provider id ("gemini", "groq", "local")
+export const MODEL_RE = /^[A-Za-z0-9_.:/@-]{1,120}$/; // a provider's model name
 
 // eslint-disable-next-line no-control-regex -- removing control characters is the point
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
@@ -33,7 +36,7 @@ export function text(x) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Ids and names (throw a 400 when invalid)
+// 3. Ids, languages, providers (throw a 400 when invalid)
 // ---------------------------------------------------------------------------
 
 /** A YouTube video id (11 characters), or a 400. */
@@ -42,31 +45,38 @@ export function videoId(x) {
   return x;
 }
 
-/** A playlist id ("my-playlist"), or a 400. */
-export function slug(x) {
-  if (typeof x !== "string" || !SLUG_RE.test(x)) throw bad("Invalid playlist id.");
+/**
+ * The language notes are written in, normalised the same way the worker's cache key does it:
+ * trimmed, lower case, "_" becomes "-". Missing or empty means "en".
+ *
+ * @param {unknown} x
+ * @returns {string}
+ * @throws {HttpError} 400 code "invalid_language"
+ */
+export function language(x) {
+  const cleaned = typeof x === "string" ? x.trim().toLowerCase().replace(/_/g, "-") : x == null ? "" : null;
+  if (cleaned === "") return "en";
+  if (cleaned === null || cleaned.length > 35 || !LANGUAGE_RE.test(cleaned))
+    throw new HttpError(400, "Unsupported language code.", { code: "invalid_language" });
+  return cleaned;
+}
+
+/** An AI provider id, or `fallback` when missing; anything malformed is a 400. */
+export function provider(x, fallback) {
+  if (x == null || x === "") return fallback;
+  if (typeof x !== "string" || !PROVIDER_RE.test(x)) throw bad("Unknown AI provider.");
   return x;
 }
 
-/** A playlist name: cleaned, not empty, at most LIMITS.name characters, or a 400. */
-export function name(x) {
-  const cleaned = text(x);
-  if (!cleaned) throw bad("Give the playlist a name.");
-  if (cleaned.length > LIMITS.name) throw bad(`Playlist name must be at most ${LIMITS.name} characters.`);
-  return cleaned;
-}
-
-/** A playlist description: cleaned, at most LIMITS.description characters ("" when missing), or a 400. */
-export function description(x) {
-  if (x == null) return "";
-  if (typeof x !== "string") throw bad("Description must be text.");
-  const cleaned = text(x);
-  if (cleaned.length > LIMITS.description) throw bad(`Description must be at most ${LIMITS.description} characters.`);
-  return cleaned;
+/** An optional model name ("" when missing), or a 400. */
+export function model(x) {
+  if (x == null || x === "") return "";
+  if (typeof x !== "string" || !MODEL_RE.test(x)) throw bad("Invalid model name.");
+  return x;
 }
 
 // ---------------------------------------------------------------------------
-// 4. Durations and dates
+// 4. Durations
 // ---------------------------------------------------------------------------
 
 /** Seconds from a number or "m:ss" / "h:mm:ss" / "" (0 = unknown). Invalid input -> 0. */
@@ -80,53 +90,4 @@ export function durationSec(x) {
     seconds = Number(match[3]);
   const total = hours * 3600 + minutes * 60 + seconds;
   return total > 0 && total < LIMITS.maxSec ? total : 0;
-}
-
-/** "m:ss" / "h:mm:ss" ("" for 0) - the format the UI stores. */
-export function clock(sec) {
-  sec = Math.max(0, Math.floor(sec || 0));
-  if (!sec) return "";
-  const h = Math.floor(sec / 3600),
-    m = Math.floor((sec % 3600) / 60),
-    s = sec % 60;
-  const pad = (n) => (n < 10 ? "0" : "") + n;
-  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
-}
-
-/** A valid date string becomes an ISO string; anything else returns `fallback`. */
-export function isoOr(x, fallback) {
-  const looksLikeDate = typeof x === "string" && x.length <= 40 && !Number.isNaN(Date.parse(x));
-  return looksLikeDate ? new Date(x).toISOString() : fallback;
-}
-
-// ---------------------------------------------------------------------------
-// 5. Bigger objects sent by the UI
-// ---------------------------------------------------------------------------
-
-/** A video as sent by a client. Text is trimmed/truncated (oEmbed titles can be long). Throws on a bad id. */
-export function videoInput(v) {
-  if (!isObj(v)) throw bad("Each video must be an object.");
-  const id = videoId(v.id);
-  return {
-    id,
-    title: text(v.title).slice(0, LIMITS.title) || `YouTube video ${id}`,
-    channel: text(v.channel).slice(0, LIMITS.channel),
-    durationSec: durationSec(v.durationSec != null ? v.durationSec : v.duration),
-    added: isoOr(v.added, null)
-  };
-}
-
-/** Where an imported playlist came from: only YouTube playlists are allowed. null = no source. */
-export function source(s) {
-  if (s == null) return null;
-  const valid = isObj(s) && s.type === "youtube" && typeof s.listId === "string" && LIST_ID_RE.test(s.listId);
-  if (!valid) throw bad("Invalid playlist source.");
-  return { listId: s.listId, importedAt: isoOr(s.importedAt, null) };
-}
-
-/** Finite number >= 0 and <= max, else a 400. */
-export function nonNeg(x, label, max = 1e7) {
-  if (typeof x !== "number" || !Number.isFinite(x) || x < 0 || x > max)
-    throw bad(`${label} must be a number between 0 and ${max}.`);
-  return x;
 }
