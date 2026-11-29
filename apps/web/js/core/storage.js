@@ -30,6 +30,7 @@
      AQ.storage.get(name)           -> string|null   like localStorage.getItem
      AQ.storage.set(name, value)    like localStorage.setItem (throws when storage is blocked or full)
      AQ.storage.remove(name)        like localStorage.removeItem
+     AQ.storage.dbName()            -> string|null   the account's IndexedDB name ("aq.local", "aq.u<id>"), or null
 
    Start reading at:
      `useAccount()`. Next file: core/boot.js.
@@ -109,6 +110,17 @@ window.AQ = window.AQ || {};
       return account !== null && now !== null && now === account;
     },
     key: key,
+    /**
+     * The IndexedDB database of this account (core/db.js), named like the localStorage namespace.
+     * @returns {string|null} "aq.local" in local mode, "aq.u<id>" for a signed-in Google account, null otherwise
+     *   (signed out or unknown account: nothing is kept).
+     */
+    dbName: function () {
+      need();
+      if (account === LOCAL) return "aq.local";
+      if (account === NOBODY) return null;
+      return "aq." + account;
+    },
     /**
      * @param {string} name Feature key.
      * @returns {string|null} The stored value, or null. Throws like localStorage when storage is blocked.

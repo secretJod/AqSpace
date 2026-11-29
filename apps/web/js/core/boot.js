@@ -7,7 +7,9 @@
         http://127.0.0.1:5180 for a page opened another way),
      3. asks it who is signed in (GET /api/v1/auth/status) and hands the answer to AQ.storage, which picks
         that account's storage namespace,
-     4. only then loads every other app script, in the order listed in APP_SCRIPTS below.
+     4. opens that account's IndexedDB database (core/db.js) and, when the server still holds data of this
+        account, moves it into the browser first (core/migration.js),
+     5. only then loads every other app script, in the order listed in APP_SCRIPTS below.
 
    Why the app is loaded this late:
      Most features read their saved data from localStorage the moment their file runs. If they ran before
@@ -15,7 +17,7 @@
      person's data. Loading them after step 3 makes that impossible by construction.
 
    How it fits:
-     index.html loads only core/storage.js and this file. Later files may use AQ.boot.base, AQ.boot.status
+     index.html loads only core/storage.js, core/db.js, core/gzip.js, core/migration.js and this file. Later files may use AQ.boot.base, AQ.boot.status
      (api.js and profile.js do, so the server is probed and asked only once) and AQ.boot.findServer()
      (api.js uses it to look for the server again after it was unreachable).
 
@@ -83,7 +85,8 @@ window.AQ = window.AQ || {};
     "js/features/dashboard/hud-gauges.js",
     "js/features/dashboard/sticky-board.js",
     "js/features/dashboard/dashboard.js",
-    "js/features/settings/settings-view.js", // the Settings page (#/settings): AI keys
+    "js/features/settings/data-transfer.js", // "Export my data" / "Import my data" (a JSON file)
+    "js/features/settings/settings-view.js", // the Settings page (#/settings): AI keys, your data, version
     "js/features/ai/ai-assistant.js", // the AI tab (#/ai): ask questions about your own notes
 
     // 5. The app: router and screens. Loaded last because it uses everything above.
@@ -179,8 +182,16 @@ window.AQ = window.AQ || {};
       .then(function (status) {
         boot.status = status;
         AQ.storage.useAccount(status, boot.base !== null);
-        loadScripts();
-      });
+        return AQ.db.open(AQ.storage.dbName()).then(function () {
+          return AQ.migration.run(boot.base, status).then(function () {
+            return AQ.db.preload(["playlists", "progress"]); // store.js starts from these synchronously
+          });
+        });
+      })
+      .catch(function (err) {
+        if (window.console) console.error(err); // the app still loads, from memory if it must
+      })
+      .then(loadScripts);
   }
   start();
 })();

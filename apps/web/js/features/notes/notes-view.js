@@ -4,11 +4,13 @@
    What this file does:
      Draws a header (title, channel, Download PDF, Open in new tab, Close) and a body that shows the
      finished notes page in an iframe, or the notes button with its progress while the notes are not ready.
+     Notes that exist only in this browser (moved from the old server copy, or saved while the shared
+     store was down) are drawn from IndexedDB as plain text, and their PDF is rendered on request.
      While the notes are still being written, the pages finished so far (the draft) are shown live, so
      the reader can start straight away; new pages are swapped in without losing the reading position.
 
    Depends on:
-     AQ.util, AQ.notesJobs (status, subscribe, urls, draftUrl, start, retry) and AQ.noteButton. The two notes
+     AQ.util, AQ.notesJobs (status, subscribe, urls, draftUrl, start, retry, local, pdf) and AQ.noteButton. The two notes
      pieces are optional: every call is guarded, so the panel still renders without them.
      The API must allow this origin to frame the notes page (CSP frame-ancestors).
 
@@ -159,6 +161,34 @@
     closeBtn.textContent = "\u00d7";
     closeBtn.addEventListener("click", function () {
       if (typeof opts.onClose === "function") opts.onClose();
+    });
+    // notes kept only in this browser: the PDF is rendered by the server on request, then downloaded
+    pdfLink.addEventListener("click", function (e) {
+      if (pdfLink.getAttribute("data-local") !== "1") return;
+      e.preventDefault();
+      var j = jobs();
+      if (!j || typeof j.pdf !== "function" || pdfLink.getAttribute("aria-busy") === "true") return;
+      pdfLink.setAttribute("aria-busy", "true");
+      j.pdf(video.id).then(
+        function (blob) {
+          pdfLink.removeAttribute("aria-busy");
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = "notes-" + video.id + ".pdf";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () {
+            URL.revokeObjectURL(url);
+          }, 10000);
+        },
+        function (err) {
+          pdfLink.removeAttribute("aria-busy");
+          var said = document.getElementById("live");
+          if (said) said.textContent = (err && err.message) || "The PDF could not be made.";
+        }
+      );
     });
     actions.appendChild(pdfLink);
     actions.appendChild(tabLink);
@@ -322,6 +352,96 @@
       shownSrc = src;
     }
 
+    /* ----- notes kept only in this browser: a plain reading view built with textContent ----- */
+    function blocksInto(parent, blocks) {
+      (Array.isArray(blocks) ? blocks : []).forEach(function (b) {
+        if (!b || typeof b !== "object") return;
+        if (b.type === "bullets" || b.type === "steps") {
+          var list = el(b.type === "steps" ? "ol" : "ul", "nview__doc-list");
+          (Array.isArray(b.items) ? b.items : []).forEach(function (it) {
+            list.appendChild(el("li", null, String(it)));
+          });
+          parent.appendChild(list);
+        } else if (b.type === "definition") {
+          var d = el("p", "nview__state-copy");
+          d.appendChild(el("strong", null, String(b.term || "") + ": "));
+          d.appendChild(document.createTextNode(String(b.text || "")));
+          parent.appendChild(d);
+        } else if (b.type === "code") {
+          var pre = el("pre", "nview__doc-code");
+          pre.appendChild(el("code", null, String(b.code || "")));
+          parent.appendChild(pre);
+        } else if (b.type === "table") {
+          var t = el("table", "nview__doc-table");
+          var hr = el("tr");
+          (Array.isArray(b.headers) ? b.headers : []).forEach(function (c) {
+            hr.appendChild(el("th", null, String(c)));
+          });
+          t.appendChild(hr);
+          (Array.isArray(b.rows) ? b.rows : []).forEach(function (row) {
+            var tr = el("tr");
+            (Array.isArray(row) ? row : []).forEach(function (c) {
+              tr.appendChild(el("td", null, String(c)));
+            });
+            t.appendChild(tr);
+          });
+          parent.appendChild(t);
+        } else {
+          var text = [b.title, b.text].filter(Boolean).join(": ");
+          if (text) parent.appendChild(el("p", "nview__state-copy", text));
+        }
+      });
+    }
+    function drawLocal() {
+      if (shownMode === "local") return;
+      live = null;
+      clearTimeout(loadTimer);
+      shownSrc = null;
+      body.textContent = "";
+      body.className = "nview__body nview__body--state";
+      var card = el("article", "nview__card nview__card--ready nview__doc");
+      card.appendChild(el("p", "nview__state-copy muted", "Loading notes…"));
+      body.appendChild(card);
+      var j = jobs();
+      var read = j && typeof j.local === "function" ? j.local(video.id) : Promise.resolve(null);
+      read.then(function (rec) {
+        if (destroyed || shownMode !== "local") return;
+        card.textContent = "";
+        var n = rec && rec.notes;
+        if (!n) {
+          card.appendChild(
+            el("p", "nview__state-copy nview__error", "These notes could not be read from this browser.")
+          );
+          return;
+        }
+        var meta = n.meta || {},
+          cover = n.cover || {};
+        card.appendChild(el("h3", "nview__state-title", String(meta.title || video.title)));
+        if (cover.summary) card.appendChild(el("p", "nview__state-copy", String(cover.summary)));
+        (Array.isArray(n.sections) ? n.sections : []).forEach(function (sec) {
+          if (!sec || typeof sec !== "object") return;
+          var head = [sec.timestamp, sec.title].filter(Boolean).join(" · ");
+          card.appendChild(el("h4", "nview__doc-h", head));
+          blocksInto(card, sec.blocks);
+          if (Array.isArray(sec.key_takeaways) && sec.key_takeaways.length)
+            blocksInto(card, [{ type: "bullets", items: sec.key_takeaways }]);
+        });
+        var recap = n.recap || {};
+        if (Array.isArray(recap.points) && recap.points.length) {
+          card.appendChild(el("h4", "nview__doc-h", String(recap.title || "Recap")));
+          blocksInto(card, [{ type: "bullets", items: recap.points }]);
+        }
+        if (rec.origin === "migrated")
+          card.appendChild(
+            el(
+              "p",
+              "nview__state-copy muted",
+              "These notes were made by an earlier version of AQspace and are kept in this browser."
+            )
+          );
+      });
+    }
+
     function drawState(mode, st) {
       if (shownMode === mode && mode !== "error") return;
       live = null;
@@ -394,9 +514,17 @@
       var st = getStatus(video);
       var mode = modeOf(st);
       var urls = getUrls(video);
-      setLink(pdfLink, mode === "ready" ? safeUrl(urls.pdf) : "");
+      var localOnly = mode === "ready" && !urls.html && !!urls.local;
+      setLink(pdfLink, mode === "ready" ? safeUrl(urls.pdf) || (localOnly ? "#notes-pdf" : "") : "");
+      if (localOnly) pdfLink.setAttribute("data-local", "1");
+      else pdfLink.removeAttribute("data-local");
       setLink(tabLink, mode === "ready" ? safeUrl(urls.html) : "");
       var draft = mode === "running" ? safeUrl(getDraftUrl(video)) : "";
+      if (localOnly) {
+        drawLocal();
+        shownMode = "local";
+        return;
+      }
       if (mode === "ready") drawReady(urls);
       else if (draft && st.pages > 0) {
         drawLive(draft, st);
