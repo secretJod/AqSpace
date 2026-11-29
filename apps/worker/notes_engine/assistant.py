@@ -1,7 +1,8 @@
 """Answer a student's question from their own finished notes.
 
 What it does
-    1. Loads ``notes.json`` of each given job from the worker's output folder.
+    1. Takes the notes sent inline with the request (or, in the older form, loads ``notes.json`` of
+       each given job from the worker's output folder).
     2. Splits the notes into passages (one section heading + its blocks + its timestamp).
     3. Ranks the passages against the question with BM25 (pure Python, no extra packages).
     4. Sends the best passages that fit the provider's budget to the LLM with a grounded prompt
@@ -32,6 +33,7 @@ from .ai.providers import PROVIDERS
 
 MAX_QUESTION_CHARS = 500
 MAX_JOBS = 50
+MAX_INLINE_NOTES = 20  # notes sent inline in one question (the body is also capped at 5 MB)
 TOP_PASSAGES = 8
 PASSAGE_CHARS = 1500  # a long section is split so one passage never eats the whole budget
 CONTEXT_CHARS_CAP = 16000  # even big-context models get a short, focused prompt
@@ -175,6 +177,24 @@ def load_passages(output_dir: Path, jobs: list[dict]) -> tuple[list[dict], int]:
     return passages, used
 
 
+def inline_passages(items: list[dict]) -> tuple[list[dict], int]:
+    """Passages from notes sent inline: ``[{video_id, title, notes}]`` -> ``(passages, notes used)``.
+
+    Items whose ``notes`` is not an object are skipped.
+    """
+    passages: list[dict] = []
+    used = 0
+    for item in items:
+        notes = item.get("notes")
+        if not isinstance(notes, dict):
+            continue
+        meta = notes.get("meta") if isinstance(notes.get("meta"), dict) else {}
+        title = str(item.get("title") or meta.get("title") or "Lecture")
+        passages += notes_passages(notes, str(item.get("video_id") or ""), title)
+        used += 1
+    return passages, used
+
+
 # --------------------------------------------------------------------------- #
 # 2. Ranking (BM25)
 # --------------------------------------------------------------------------- #
@@ -276,16 +296,18 @@ def answer_question(
     jobs: list[dict],
     output_dir: Path,
     *,
+    notes: list[dict] | None = None,
     make_client: Callable[[str, str, str], Any] | None = None,
 ) -> dict:
-    """Answer ``question`` from the notes of ``jobs``.
+    """Answer ``question`` from inline ``notes`` (``[{video_id, title, notes}]``) or, when that is
+    None, from the saved notes of ``jobs``.
 
     Returns ``{answer, found, citations: [{video_id, title, heading, start_sec}], used_notes}``.
     Raises ``AskError`` for a bad key, quota or network problem. When no notes can be loaded or no
     passage matches, it answers ``found: false`` without calling the LLM at all (saves the user's
     quota and cannot hallucinate).
     """
-    passages, used = load_passages(output_dir, jobs)
+    passages, used = inline_passages(notes) if notes is not None else load_passages(output_dir, jobs)
     if not used:
         return {"answer": NO_NOTES_ANSWER, "found": False, "citations": [], "used_notes": 0}
     ranked = rank_passages(question, passages)

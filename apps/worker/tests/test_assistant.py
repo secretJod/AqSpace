@@ -259,3 +259,56 @@ def test_route_rejects_bad_input(ask_client, override):
     client, calls = ask_client(groq_reply({}))
     r = client.post("/api/ask", json=body(**override))
     assert r.status_code == 400 and calls == []
+
+
+# --- notes sent inline (the API keeps no job ids) ----------------------------------------------
+INLINE = [
+    {"video_id": "AAAAAAAAAAA", "title": "Transformers lecture", "notes": NOTES_A},
+    {"video_id": "BBBBBBBBBBB", "title": "Databases lecture", "notes": NOTES_B},
+]
+
+
+def inline_body(**kw):
+    return {"question": QUESTION, "provider": "groq", "api_key": FAKE_KEY, "notes": INLINE, **kw}
+
+
+def test_inline_notes_answer_with_citations(tmp_path):
+    client = FakeClient({"answer": "Sines are added.", "found": True, "cite": [1]})
+    r = assistant.answer_question(
+        QUESTION, "groq", FAKE_KEY, None, [], tmp_path, notes=INLINE, make_client=lambda *a: client
+    )
+    assert r["found"] and r["used_notes"] == 2
+    assert r["citations"][0]["video_id"] == "AAAAAAAAAAA" and r["citations"][0]["start_sec"] == 760
+
+
+def test_route_inline_notes_and_no_key_logged(ask_client, caplog):
+    client, _ = ask_client(groq_reply({"answer": "They are added.", "found": True, "cite": [1]}))
+    with caplog.at_level(logging.DEBUG):
+        r = client.post("/api/ask", json=inline_body())
+    data = r.get_json()
+    assert r.status_code == 200 and set(data) == {"answer", "found", "citations", "used_notes", "provider"}
+    assert data["citations"][0]["title"] == "Transformers lecture" and data["used_notes"] == 2
+    assert FAKE_KEY not in caplog.text and QUESTION not in caplog.text
+
+
+def test_route_inline_body_above_default_limit_is_accepted(ask_client):
+    client, _ = ask_client(groq_reply({"answer": "x", "found": True, "cite": [1]}))
+    big = notes("Big", [("positional encoding", "1:00", "positional " + "padding " * 20000)])
+    r = client.post("/api/ask", json=inline_body(notes=[{"video_id": "AAAAAAAAAAA", "title": "t", "notes": big}]))
+    assert r.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "override,status",
+    [
+        ({"notes": INLINE[:1] * 21}, 413),
+        ({"notes": [{"video_id": "AAAAAAAAAAA", "notes": NOTES_A, "pad": "y" * (6 * 1024 * 1024)}]}, 413),
+        ({"notes": "all"}, 400),
+        ({"notes": [{"video_id": "<script>", "notes": NOTES_A}]}, 400),
+        ({"notes": [{"video_id": "AAAAAAAAAAA", "notes": "text"}]}, 400),
+    ],
+)
+def test_route_inline_rejects(ask_client, override, status):
+    client, calls = ask_client(groq_reply({}))
+    r = client.post("/api/ask", json=inline_body(**override))
+    assert r.status_code == status and calls == []
