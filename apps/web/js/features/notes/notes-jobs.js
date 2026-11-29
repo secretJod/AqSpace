@@ -1,105 +1,101 @@
 /* =====================================================================================================
-   notes-jobs.js - "Get notes" jobs: start, poll and remember them (AQ.notesJobs)
+   notes-jobs.js - "Get notes": fetch shared notes or have them written, and keep them (AQ.notesJobs)
 
    What this file does:
-     Starts a notes job for a video through the API, polls its progress and remembers which videos
-     have finished notes. It is the single source of truth for notes state: the notes button, the
-     notes panel and the video rows all read `status(videoId)` and listen with `subscribe(fn)`.
+     Gets the notes of a video and keeps them in this browser (IndexedDB store `notes`, core/db.js). It is
+     the single source of truth for notes state: the notes button, the notes panel and the video rows all
+     read `status(videoId)` and listen with `subscribe(fn)`.
 
-   Depends on:
-     AQ.util (ID_RE) and AQ.api (base, available(), ready(), flush()). Loaded after api.js and before
-     note-button.js and notes-view.js.
-
-   How it talks to the server:
-     Only through the API's /api/v1/notes/* endpoints (apps/api), which hand the work to the worker.
-     The server keeps one job per video and caches finished notes, so a video that is already "ready"
-     comes back at once. Without a reachable API every job fails with OFFLINE_MSG.
-     While a job runs, `pages` counts the notebook pages already written; draftUrl(videoId) points at
-     that live preview (/api/v1/notes/<id>/draft, visible only to the signed-in owner of the job).
+   How notes are found:
+     1. Notes already in this browser are "ready" straight away, with or without a server.
+     2. Otherwise POST /api/v1/notes/<id> {language, provider} with the user's key in the X-AQ-* headers.
+        The server first looks in the shared notes cache: a hit comes back at once as the gzip notes file
+        (no AI call, no key needed). A miss starts one job on the worker (202) and this file polls
+        GET /api/v1/notes/<id>?lang=; when it says "ready" the file is fetched from /file.
+     3. The file is unpacked (AQ.api.readNotes), its cache key checked, and the notes are saved with
+        origin "cache". Notes moved from the old server copy have origin "migrated" and no cache key.
+     A worker restart forgets running jobs; the next poll then says "none" and this file posts once more
+     (the worker resumes from its checkpoints). The server has no key to do that on its own.
 
    AI keys:
-     start() and retry() first ask features/ai/ai-keys.js (AQ.aiKeys.requireKey("notes", ...)): when the
-     notes AI needs a key the user has not connected, the user is pointed to Settings first. A 409
-     {code:"ai_key_required"} from the server is handled the same way.
+     start() and retry() go through AQ.aiKeys.requireKey("notes", ...); a 409 {code:"ai_key_required"}
+     sends the user to Settings and the job starts again once a key is saved.
 
    Storage:
-     {videoId: {jobId, state}} is kept in localStorage (`aq.notes.v1`) so queued and running jobs resume
-     polling after a reload and ready ones are re-checked lazily (the server may have dropped them).
-     At most MAX_RUNNING jobs run at once (the server's limit); extra videos wait here until a slot frees.
+     The notes live in IndexedDB. Only the videos whose job is queued or running are remembered in
+     localStorage (`aq.notes.v1`), so they resume polling after a reload. At most MAX_RUNNING jobs run
+     at once; extra videos wait here until a slot frees.
 
    Read next:
-     `start()` in section 3, then `postJobServer()` and `poll()`. note-button.js draws the state.
+     `start()` in section 3, then `postJob()` and `pollServer()`. note-button.js draws the state and
+     notes-view.js shows the notes (from the server page when shared, from IndexedDB otherwise).
    ===================================================================================================== */
 (function () {
   "use strict";
   var u = AQ.util;
 
   var KEY = "aq.notes.v1";
+  var LANG = "en"; // the language notes are written in (the only one offered so far)
   var JOB_RE = /^[a-f0-9]{32}$/;
+  var HASH_RE = /^[a-f0-9]{64}$/;
   var MAX_RUNNING = 2;
   var POLL_MS = 1500;
   var BUSY_RETRY_MS = 6000;
   var STALE_MS = 40 * 60 * 1000;
   var OFFLINE_MSG = "AQspace server is not running. Start it with: docker compose up";
-  var EXPIRED_MSG = "Notes expired — generate again";
+  var FULL_MSG =
+    "This browser's storage is full, so the notes could not be saved here. They can still be opened from the server.";
 
-  var entries = {}; // videoId -> {state, pct, stage, message, jobId, error, startedAt, needsCheck, polling, fails, video}
+  // videoId -> {state, pct, stage, message, jobId, cacheKey, origin, local, error, pages, startedAt, polling, fails, reposts, video}
+  var entries = {};
   var waiting = []; // video ids waiting for a free slot (no server job yet)
   var listeners = [];
   var posting = 0; // POSTs in flight
   var tickTimer = null;
 
-  /* True once the API answered its health probe. Notes need the server: there is no offline mode. */
   function serverMode() {
     return !!(AQ.api && AQ.api.available && AQ.api.available());
   }
-  function nurl(id) {
-    return AQ.api.base + "/api/v1/notes/" + id;
+  function npath(id, tail) {
+    return "/api/v1/notes/" + id + (tail || "") + "?lang=" + LANG;
   }
-  function readJson(res) {
-    return res
-      .json()
-      .catch(function () {
-        return {};
-      })
-      .then(function (data) {
-        return { res: res, data: data };
-      });
+  function nurl(id, tail) {
+    return AQ.api.base + npath(id, tail);
   }
 
-  // ===== 1. persistence =====
-  // Only ready / queued / running entries are saved; errors are per session. Every storage call is wrapped
-  // in try/catch because localStorage throws in private mode or when it is full, and the app must keep working.
+  // ===== 1. persistence of in-flight jobs (the notes themselves are in IndexedDB) =====
   function save() {
     try {
       var out = {};
       Object.keys(entries).forEach(function (id) {
         var e = entries[id];
-        if (e.state === "ready" || e.state === "queued" || e.state === "running")
-          out[id] = { jobId: e.jobId || null, state: e.state };
+        if (e.state === "queued" || e.state === "running") out[id] = { state: e.state };
       });
       AQ.storage.set(KEY, JSON.stringify(out));
     } catch {
       /* storage blocked: keep working in memory */
     }
   }
-  function make(state, jobId) {
+  function make(state) {
     return {
       state: state,
       pct: state === "ready" ? 100 : 0,
       stage: "",
       message: "",
-      jobId: jobId || null,
+      jobId: null,
+      cacheKey: null,
+      origin: "",
+      local: false,
       error: "",
       pages: 0,
       startedAt: Date.now(),
-      needsCheck: false,
       polling: false,
       fails: 0,
+      reposts: 0,
       video: null
     };
   }
-  function load() {
+  function loadInFlight() {
     var o = {};
     try {
       o = JSON.parse(AQ.storage.get(KEY) || "{}") || {};
@@ -108,22 +104,34 @@
     }
     Object.keys(o).forEach(function (id) {
       var r = o[id];
-      if (!u.ID_RE.test(id) || !r || typeof r !== "object") return;
-      var jobId = JOB_RE.test(String(r.jobId || "")) ? r.jobId : null;
-      if (r.state === "ready" && jobId) {
-        var e = make("ready", jobId);
-        e.needsCheck = true;
+      if (!u.ID_RE.test(id) || !r || (r.state !== "queued" && r.state !== "running")) return;
+      entries[id] = make("queued");
+      entries[id].message = "Resuming…";
+      entries[id].video = { id: id };
+      entries[id].resume = true;
+      waiting.push(id);
+    });
+  }
+  /* What this browser already holds: every saved video is ready; the cacheKey index says which are shared. */
+  function loadLocal() {
+    return Promise.all([AQ.db.keys("notes"), AQ.db.indexKeys("notes", "cacheKey")]).then(function (rs) {
+      var shared = {};
+      rs[1].forEach(function (k) {
+        if (Array.isArray(k.primaryKey)) shared[k.primaryKey.join("|")] = k.key;
+      });
+      rs[0].forEach(function (pk) {
+        if (!Array.isArray(pk) || pk[1] !== LANG || !u.ID_RE.test(pk[0])) return;
+        var id = pk[0];
+        var cur = entries[id];
+        if (cur && (cur.state === "queued" || cur.state === "running") && !cur.resume) return;
+        removeWaiting(id);
+        var e = make("ready");
+        e.local = true;
+        e.cacheKey = shared[pk.join("|")] || null;
+        e.message = "Notes ready";
         entries[id] = e;
-      } else if (r.state === "queued" || r.state === "running") {
-        if (jobId) {
-          entries[id] = make("running", jobId);
-          entries[id].message = "Resuming…";
-        } else {
-          entries[id] = make("queued");
-          entries[id].message = "Waiting for a free slot…";
-          waiting.push(id);
-        }
-      }
+        changed(id);
+      });
     });
   }
 
@@ -142,31 +150,31 @@
     };
   }
   /**
-   * Current notes state of a video. A "ready" entry restored from localStorage is re-checked with
-   * the server the first time it is read.
+   * Current notes state of a video.
    * @param {string} id YouTube video id.
    * @returns {{state: string, pct: number, stage: string, message: string, jobId: (string|null), error: string,
    *   pages: number}} state is one of "none", "queued", "running", "ready", "error"; pct is 0-100; pages counts
    *   the notebook pages already readable in the live preview (only while running).
    */
   function status(id) {
-    var e = entries[id];
-    if (e && e.needsCheck) {
-      e.needsCheck = false;
-      validate(id);
-    }
     return snapshot(id);
   }
   /**
    * Links to the finished notes of a video.
    * @param {string} id YouTube video id.
-   * @returns {{html: string, pdf: string}|null} API URLs, or null unless the notes are ready and the API is reachable.
+   * @returns {{html?: string, pdf?: string, local: boolean}|null} Server URLs when the notes are in the shared
+   *   cache and the API is reachable; `local` is true when the notes are (also) kept in this browser, so
+   *   notes-view.js can draw them from IndexedDB and pdf(id) can render them. null unless ready.
    */
   function urls(id) {
     var e = entries[id];
-    if (!e || e.state !== "ready" || !e.jobId) return null;
-    if (!serverMode()) return null;
-    return { html: nurl(id) + "/html", pdf: nurl(id) + "/pdf" };
+    if (!e || e.state !== "ready") return null;
+    var out = { local: !!e.local };
+    if (e.cacheKey && serverMode()) {
+      out.html = nurl(id, "/html");
+      out.pdf = nurl(id, "/pdf");
+    }
+    return out;
   }
   /**
    * Live preview of a running job: the pages finished so far.
@@ -175,13 +183,73 @@
    */
   function draftUrl(id) {
     var e = entries[id];
-    if (!e || e.state !== "running" || !e.pages || !e.jobId || !serverMode()) return null;
-    return nurl(id) + "/draft";
+    if (!e || e.state !== "running" || !e.pages || !serverMode()) return null;
+    return nurl(id, "/draft");
   }
-  /* pages count from a server status: only ever grows */
-  function takePages(e, n) {
-    n = Math.round(Number(n));
-    if (isFinite(n) && n > (e.pages || 0)) e.pages = Math.min(100, n);
+  /**
+   * The saved notes of a video.
+   * @param {string} id YouTube video id.
+   * @returns {Promise<object|null>} The notes record ({videoId, language, cacheKey, notes, origin, savedAt}) or null.
+   */
+  function local(id) {
+    return AQ.db.get("notes", [id, LANG]).then(
+      function (r) {
+        return r || null;
+      },
+      function () {
+        return null;
+      }
+    );
+  }
+  /**
+   * A PDF of the notes: from the shared cache when they are there, else rendered by the server from the
+   * copy in this browser (POST /api/v1/notes/render/pdf, nothing is stored).
+   * @param {string} id YouTube video id.
+   * @returns {Promise<Blob>} Rejects with a readable message.
+   */
+  function pdf(id) {
+    var e = entries[id];
+    if (!serverMode()) return Promise.reject(new Error("The AQspace server is needed to make a PDF."));
+    var fromCache = function () {
+      return AQ.api.fetchRaw("GET", npath(id, "/pdf"), undefined, { timeout: 60000 });
+    };
+    var fromLocal = function () {
+      return local(id).then(function (rec) {
+        if (!rec) throw new Error("These notes are not saved in this browser.");
+        return AQ.gzip
+          .packJson({
+            schema: "aqspace.notes-cache",
+            format_version: rec.formatVersion || "",
+            cache_key: rec.cacheKey || "",
+            video_id: rec.videoId,
+            language: rec.language,
+            created_at: new Date(rec.savedAt || Date.now()).toISOString(),
+            notes: rec.notes
+          })
+          .then(function (body) {
+            return AQ.api.fetchRaw("POST", "/api/v1/notes/render/pdf", body, { timeout: 90000 });
+          });
+      });
+    };
+    var first = e && e.cacheKey ? fromCache() : fromLocal();
+    return first
+      .then(function (res) {
+        if (res.status === 404 && e && e.cacheKey && e.local) return fromLocal();
+        return res;
+      })
+      .then(function (res) {
+        if (res.status !== 200) throw new Error("The PDF could not be made (status " + res.status + ").");
+        return res.blob();
+      });
+  }
+  /**
+   * Video ids whose notes are kept in this browser.
+   * @returns {Array<string>}
+   */
+  function readyIds() {
+    return Object.keys(entries).filter(function (id) {
+      return entries[id].state === "ready" && entries[id].local;
+    });
   }
   /**
    * Listen for notes state changes of any video.
@@ -213,8 +281,7 @@
     return !!(e && (e.state === "queued" || e.state === "running" || e.state === "ready"));
   }
   /**
-   * Queue a notes job for a video. Does nothing while a job for it is queued, running or ready.
-   * When the notes AI needs a key the user has not connected, ai-keys.js asks for it first.
+   * Get the notes of a video. Does nothing while they are queued, running or ready.
    * @param {{id: string, title?: string}} video The video; the id must be a valid YouTube id.
    * @returns {void}
    */
@@ -228,7 +295,7 @@
     else startNow(video);
   }
   /**
-   * Forget the previous result (usually an error) and start the job again (same key check as start()).
+   * Forget the previous result (usually an error) and start again.
    * @param {string} id YouTube video id.
    * @returns {void}
    */
@@ -265,11 +332,11 @@
     var n = posting;
     Object.keys(entries).forEach(function (id) {
       var e = entries[id];
-      if (e.jobId && (e.state === "queued" || e.state === "running")) n++;
+      if (e.state === "running" || (e.state === "queued" && e.jobId)) n++;
     });
     return n;
   }
-  var apiSettled = true; // false until api.js has found (or failed to find) the API (see the end of this file)
+  var apiSettled = false; // false until api.js has found (or failed to find) the API and local notes are read
   function pump() {
     if (!apiSettled) return;
     while (waiting.length && serverActive() < MAX_RUNNING) postJob(waiting.shift());
@@ -283,123 +350,174 @@
     else fail(id, OFFLINE_MSG);
   }
 
-  /* a status object from /api/v1/notes/<id> -> the entry (ready / error / running); true when the entry is still in progress */
+  /* Save an unpacked notes file in IndexedDB and mark the video ready. A full disk still shows the shared copy. */
+  function keep(id, e, env) {
+    var key = HASH_RE.test(String(env.cache_key || "")) ? env.cache_key : null;
+    var rec = {
+      videoId: id,
+      language: AQ.migration.normalize.language(env.language || LANG),
+      cacheKey: key,
+      formatVersion: env.format_version != null ? String(env.format_version) : null,
+      notes: env.notes,
+      origin: key ? "cache" : "private",
+      savedAt: Date.now()
+    };
+    return AQ.db.put("notes", rec).then(
+      function () {
+        ready(id, e, key, true, "");
+      },
+      function (err) {
+        ready(id, e, key, false, AQ.db.isQuotaError(err) ? FULL_MSG : "");
+      }
+    );
+  }
+  function ready(id, e, key, isLocal, note) {
+    if (entries[id] !== e) return;
+    e.state = "ready";
+    e.pct = 100;
+    e.stage = "pdf";
+    e.message = note || "Notes ready";
+    e.error = "";
+    e.cacheKey = key;
+    e.local = isLocal;
+    e.polling = false;
+    if (!isLocal && !key) {
+      fail(id, "The notes could not be saved in this browser.");
+      return;
+    }
+    changed(id);
+    pump();
+  }
+  /* GET .../file: the gzip notes file of a finished job or a cache hit. */
+  function fetchFile(id, e) {
+    e.message = "Downloading the notes…";
+    changed(id);
+    AQ.api
+      .fetchRaw("GET", npath(id, "/file"), undefined, { timeout: 60000 })
+      .then(function (res) {
+        if (entries[id] !== e) return;
+        if (res.status === 200)
+          return AQ.api.readNotes(res, e.cacheKey).then(function (env) {
+            return keep(id, e, env);
+          });
+        if (res.status === 503) fail(id, "The notes are ready but the shared notes store is not reachable. Try again.");
+        else if (res.status === 404) expire(id, "The notes could not be found. Generate them again.");
+        else fail(id, "The notes could not be downloaded (status " + res.status + ").");
+      })
+      .catch(function () {
+        if (entries[id] === e) fail(id, "The notes file could not be read. Try again.");
+      });
+  }
+
+  /* a status object from GET /api/v1/notes/<id> -> the entry; true when the job is still in progress */
   function applyServerStatus(id, e, d) {
+    if (d.cacheKey && HASH_RE.test(String(d.cacheKey))) e.cacheKey = d.cacheKey;
+    if (JOB_RE.test(String(d.jobId || ""))) e.jobId = d.jobId;
     if (d.state === "ready") {
-      e.state = "ready";
-      e.pct = 100;
-      e.stage = "pdf";
-      e.message = "Notes ready";
-      e.error = "";
-      e.jobId = JOB_RE.test(String(d.jobId || "")) ? d.jobId : e.jobId || "server";
-      changed(id);
-      pump();
+      fetchFile(id, e);
       return false;
     }
     if (d.state === "error") {
-      fail(id, String(d.error || "The notes engine reported an error.").slice(0, 300));
+      fail(id, String(d.error || d.message || "The notes engine reported an error.").slice(0, 300));
       return false;
     }
     if (d.state === "none") {
-      expire(id, String(d.message || EXPIRED_MSG).slice(0, 160));
+      // the worker forgot the job (restart): post again, once, with the key
+      if (e.reposts < 1) {
+        e.reposts++;
+        e.state = "queued";
+        e.jobId = null;
+        e.polling = false;
+        if (waiting.indexOf(id) < 0) waiting.unshift(id);
+        changed(id);
+        pump();
+      } else expire(id, String(d.message || "The notes job stopped. Generate again.").slice(0, 160));
       return false;
     }
-    var pct = Number(d.pct);
+    var pct = Number(d.progress != null ? d.progress : d.pct);
     e.state = d.state === "running" ? "running" : "queued";
-    e.jobId = JOB_RE.test(String(d.jobId || "")) ? d.jobId : e.jobId || "server";
+    if (!e.jobId) e.jobId = "server";
     if (isFinite(pct) && pct >= (e.pct || 0)) e.pct = Math.min(100, pct);
     e.stage = String(d.stage || "").slice(0, 20);
     e.message = String(d.message || "").slice(0, 160);
-    takePages(e, d.pages);
+    var pages = Math.round(Number(d.pages));
+    if (isFinite(pages) && pages > (e.pages || 0)) e.pages = Math.min(100, pages);
     changed(id);
     return true;
   }
+  function readJsonRes(res) {
+    return res.json().catch(function () {
+      return {};
+    });
+  }
   function postJobServer(id, e) {
     posting++;
-    e.message = "Sending to the notes server…";
+    var held = true;
+    function release() {
+      if (held) posting--;
+      held = false;
+    }
+    e.message = "Looking for shared notes…";
     changed(id);
-    AQ.api
-      .flush()
-      .then(function () {
-        // the video must already be in the user's playlists on the server
-        return fetch(nurl(id), { method: "POST", cache: "no-store" });
+    var forTask =
+      AQ.aiKeys && AQ.aiKeys.forTask
+        ? AQ.aiKeys.forTask("notes", { groq: true })
+        : Promise.resolve({ provider: null, headers: {} });
+    forTask
+      .then(function (t) {
+        var body = { language: LANG };
+        if (t.provider) body.provider = t.provider;
+        return AQ.api.fetchRaw("POST", "/api/v1/notes/" + id, body, { headers: t.headers, timeout: 60000 });
       })
-      .then(readJson)
-      .then(function (o) {
-        posting--;
+      .then(function (res) {
+        release();
         if (entries[id] !== e) return;
-        if (o.res.status === 429) {
-          // server busy / rate limited: try again shortly
-          e.message = "Waiting for a free slot…";
-          waiting.push(id);
-          changed(id);
-          setTimeout(pump, BUSY_RETRY_MS);
-          return;
+        var type = String(res.headers.get("Content-Type") || "");
+        if (res.status === 200 && type.indexOf("gzip") >= 0) {
+          e.message = "Shared notes found";
+          return AQ.api.readNotes(res).then(function (env) {
+            return keep(id, e, env);
+          });
         }
-        if (!o.res.ok) {
-          fail(id, String(o.data.error || "The server answered with status " + o.res.status + ".").slice(0, 300));
-          // 409 ai_key_required: point the user to Settings; once a key is saved the job starts again
-          if (o.res.status === 409 && AQ.aiKeys && AQ.aiKeys.handleError)
-            AQ.aiKeys.handleError(o.data, function () {
-              retryNow(id);
-            });
-          return;
-        }
-        e.startedAt = Date.now();
-        if (applyServerStatus(id, e, o.data)) {
-          poll(id);
-          ensureTick();
-        }
+        return readJsonRes(res).then(function (data) {
+          if (entries[id] !== e) return;
+          if (res.status === 429) {
+            e.message = "Waiting for a free slot…";
+            waiting.push(id);
+            changed(id);
+            setTimeout(pump, BUSY_RETRY_MS);
+            return;
+          }
+          if (!res.ok) {
+            fail(id, String(data.error || "The server answered with status " + res.status + ".").slice(0, 300));
+            // 409 ai_key_required: point the user to Settings; once a key is saved the job starts again
+            if (res.status === 409 && AQ.aiKeys && AQ.aiKeys.handleError)
+              AQ.aiKeys.handleError(data, function () {
+                retryNow(id);
+              });
+            return;
+          }
+          e.startedAt = Date.now();
+          if (applyServerStatus(id, e, data)) ensureTick();
+        });
       })
       .catch(function () {
-        posting--;
+        release();
         if (entries[id] === e) fail(id, OFFLINE_MSG);
       });
   }
-  /* server mode: pick up notes that are already queued / running / ready on the server (made earlier or by another browser) */
-  function hydrateFromServer() {
-    return fetch(AQ.api.base + "/api/v1/notes", { cache: "no-store" })
-      .then(readJson)
-      .then(function (o) {
-        if (!o.res.ok || !Array.isArray(o.data.notes)) return;
-        o.data.notes.forEach(function (d) {
-          var id = d.videoId;
-          if (
-            !u.ID_RE.test(id) ||
-            (entries[id] &&
-              (entries[id].state === "queued" || entries[id].state === "running" || entries[id].state === "ready") &&
-              entries[id].jobId)
-          )
-            return;
-          var e = make(
-            d.state === "ready" ? "ready" : "running",
-            JOB_RE.test(String(d.jobId || "")) ? d.jobId : "server"
-          );
-          e.pct = d.state === "ready" ? 100 : Math.max(0, Math.min(100, Number(d.pct) || 0));
-          e.message = d.state === "ready" ? "Notes ready" : String(d.message || "").slice(0, 160);
-          if (d.state !== "ready") takePages(e, d.pages);
-          if (d.state === "ready") e.needsCheck = true;
-          entries[id] = e;
-          removeWaiting(id);
-          changed(id);
-          if (d.state !== "ready") poll(id);
-        });
-        ensureTick();
-      });
-  }
   function pollServer(id, e) {
-    var jobId = e.jobId;
-    fetch(nurl(id), { cache: "no-store" })
-      .then(readJson)
-      .then(function (o) {
+    AQ.api
+      .request("GET", npath(id))
+      .then(function (r) {
         e.polling = false;
-        if (entries[id] !== e || e.jobId !== jobId) return;
+        if (entries[id] !== e) return;
         e.fails = 0;
-        if (!o.res.ok) {
-          fail(id, String(o.data.error || "The server reported a problem.").slice(0, 300));
+        if (r.status !== 200 || !r.json) {
+          fail(id, String((r.json && r.json.error) || "The server reported a problem.").slice(0, 300));
           return;
         }
-        applyServerStatus(id, e, o.data);
+        applyServerStatus(id, e, r.json);
       })
       .catch(function () {
         e.polling = false;
@@ -467,66 +585,28 @@
     pump();
   }
 
-  /* a ready job from an earlier session: make sure the server still has it (404 -> expired) */
-  function validate(id) {
-    var e = entries[id];
-    if (!e || !e.jobId) return;
-    if (!serverMode()) return; // server down: keep it, the links work again once it is back
-    fetch(nurl(id), { cache: "no-store" })
-      .then(readJson)
-      .then(function (o) {
-        if (entries[id] === e && o.res.ok && o.data.state === "none") expire(id, EXPIRED_MSG);
-      })
-      .catch(function () {
-        /* server down: keep it */
-      });
-  }
+  loadInFlight();
+  AQ.notesJobs = {
+    status: status,
+    start: start,
+    subscribe: subscribe,
+    urls: urls,
+    draftUrl: draftUrl,
+    retry: retry,
+    local: local,
+    pdf: pdf,
+    readyIds: readyIds,
+    LANG: LANG
+  };
 
-  load();
-  AQ.notesJobs = { status: status, start: start, subscribe: subscribe, urls: urls, draftUrl: draftUrl, retry: retry };
-
-  // resume anything that was in flight when the page was closed
-  function resume() {
-    Object.keys(entries).forEach(function (id) {
-      if (entries[id].state === "running") poll(id);
-    });
-    if (
-      waiting.length ||
-      Object.keys(entries).some(function (id) {
-        return entries[id].state === "running";
-      })
-    ) {
-      pump();
-      ensureTick();
-    }
-  }
-  if (!AQ.api || !AQ.api.ready) {
-    resume();
-  } else {
-    // wait until we know whether the API is there (it answers in well under a second on localhost, 1.5 s at most per probe)
-    apiSettled = false;
-    AQ.api.ready().then(function () {
-      apiSettled = true;
-      if (!serverMode()) {
-        resume();
-        return;
-      }
-      // the server is the source of truth for jobs: forget job ids kept in localStorage that it did not hand out
-      Object.keys(entries).forEach(function (id) {
-        var e = entries[id];
-        if (e.jobId && !e.video) {
-          delete entries[id];
-          changed(id);
-        }
-      });
-      hydrateFromServer()
-        .catch(function () {
-          /* the buttons simply start from "Get notes" */
-        })
-        .then(function () {
-          pump();
-          ensureTick();
-        });
-    });
-  }
+  // Other tabs saved notes: pick them up. Then wait for the API before posting anything.
+  AQ.db.onChange(function (stores, fromOtherTab) {
+    if (fromOtherTab && stores.indexOf("notes") >= 0) loadLocal().catch(function () {});
+  });
+  var api = AQ.api && AQ.api.ready ? AQ.api.ready() : Promise.resolve(false);
+  Promise.all([loadLocal().catch(function () {}), api]).then(function () {
+    apiSettled = true;
+    pump();
+    ensureTick();
+  });
 })();

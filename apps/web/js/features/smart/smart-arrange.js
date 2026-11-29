@@ -11,16 +11,20 @@
 
    How it talks to the server:
      Through AQ.api.request only (the API in apps/api asks the worker; the UI never calls the worker).
-       POST /api/v1/playlists/<id>/smart   start a run (200 cached result, 202 started)
-       GET  /api/v1/playlists/<id>/smart   latest run: {state: none|queued|running|ready|error, pct, stage,
-                                           error, current, generatedAt, result, usage}
+     The server keeps no playlists, so the request carries the playlist itself and the user's key:
+       POST /api/v1/smart {playlist: {title, videos: [{videoId, title, durationSec}]}, provider}
+            + X-AQ-AI-Key header            start a run (200 finished result, 202 started, with jobId)
+       GET  /api/v1/smart/<jobId>           the run: {state: none|queued|running|ready|error, pct, stage,
+                                            error, generatedAt, result, usage}
+     A finished result is kept with the playlist in IndexedDB (AQ.store.setSmart), so it shows again on
+     the next visit without a request; it is "out of date" once the playlist's videos changed.
      The full contract is in apps/worker/docs/smart-playlist-contract.md.
 
    Run state:
      Kept at module level per playlist id, not in the DOM, so app.js may rebuild the page at any time
      without losing a running poll or starting a second one. The button and the panel register as views
      and are repainted when the run changes; views that left the page are dropped. Polling stops when the
-     user leaves the playlist (the server keeps the run, and coming back reads it again).
+     user leaves the playlist; coming back polls the same job again while the page is open.
 
    Depends on:
      AQ.util, AQ.store, AQ.api and AQ.smartmagic (smart-magic.js, loaded before this file). app.js calls
@@ -63,7 +67,6 @@
   var lastPid = null; // playlist currently on screen (to tell "same playlist, notes opened" from "left and came back")
 
   // ===== 1. small helpers =====
-  function noop() {}
   function str(x, max) {
     return typeof x === "string" ? x.slice(0, max || 400) : "";
   }
@@ -118,6 +121,7 @@
         sig: "",
         failedAt: 0,
         pollStart: 0,
+        jobId: "",
         views: [],
         apiWait: false
       })
@@ -139,8 +143,36 @@
     if (!AQ.api || typeof AQ.api.request !== "function") return Promise.reject(new Error("api.js not loaded"));
     return AQ.api.request(method, path, body, { timeout: 20000 });
   }
-  function runPath(pid) {
-    return "/api/v1/playlists/" + encodeURIComponent(pid) + "/smart";
+  function jobPath(r) {
+    return "/api/v1/smart/" + encodeURIComponent(r.jobId);
+  }
+  /* What the server needs to arrange a playlist it does not store. */
+  function playlistBody(p) {
+    return {
+      title: p.name,
+      videos: p.videos.map(function (v) {
+        var out = { videoId: v.id, title: v.title };
+        var sec = u.parseDuration(v.duration);
+        if (sec) out.durationSec = sec;
+        return out;
+      })
+    };
+  }
+  /* A finished run is kept with the playlist, so it shows again without a request. */
+  function keepResult(r) {
+    if (r.state !== "ready" || !r.result) return;
+    var p = S.get(r.pid);
+    if (!p) return;
+    S.setSmart(r.pid, {
+      order: arr(r.result.order),
+      groups: arr(r.result.groups),
+      result: r.result,
+      usage: r.usage,
+      provider: r.provider,
+      model: r.model,
+      sig: sigOf(p),
+      createdAt: r.generatedAt || new Date().toISOString()
+    });
   }
 
   /** A calm sentence for a failed request - never raw server output. */
@@ -148,7 +180,6 @@
     var s = res ? res.status : 0;
     if (s === 401 || s === 403) return "Your AQspace session has ended. Sign in again, then retry.";
     if (s === 429) return "The server is busy with another analysis. Try again in a moment.";
-    if (s === 404) return "This playlist is not on the server yet. Wait a moment and try again.";
     if (s === 422) {
       var m = res.json && typeof res.json.error === "string" ? res.json.error.slice(0, 160) : "";
       return (
@@ -245,7 +276,7 @@
       return;
     } // left the page / switched playlist: no leaked timers
     var gen = r.gen;
-    request("GET", runPath(r.pid))
+    request("GET", jobPath(r))
       .then(function (res) {
         if (!r.polling || gen !== r.gen) return;
         if (res.status === 200 && res.json) {
@@ -271,8 +302,9 @@
               tick(r);
             }, POLL_MS);
             return;
-          } // POST just landed, the row is not visible yet
+          } // POST just landed, the job is not visible yet
           stopPoll(r);
+          keepResult(r);
           finished(r, true);
           return;
         }
@@ -301,57 +333,32 @@
       });
   }
 
-  /** Read the stored run (once per visit, and again when the playlist's videos changed) so the panel shows without a click. */
+  /** Show the result kept with the playlist (no request), so the panel shows without a click. */
   function load(pid) {
     var r = runOf(pid),
       p = S.get(pid);
-    if (!p) return;
-    if (!available()) {
-      // api.js may still be probing: look again once it settled
-      if (!r.apiWait && AQ.api && AQ.api.ready) {
-        r.apiWait = true;
-        AQ.api.ready().then(
-          function () {
-            r.apiWait = false;
-            paintViews(r);
-            if (available()) load(pid);
-          },
-          function () {
-            r.apiWait = false;
-          }
-        );
-      }
+    if (!p || r.polling || r.posting) return;
+    if (r.jobId && (r.state === "queued" || r.state === "running")) {
+      startPoll(r, POLL_MS); // came back while the run was still going
       return;
     }
     var sig = sigOf(p);
-    if (r.polling || r.posting || r.fetching) return;
     if (r.fetched && r.sig === sig) return;
-    if (r.failedAt && Date.now() - r.failedAt < 8000) return;
-    r.fetching = true;
-    var gen = r.gen;
-    request("GET", runPath(pid)).then(
-      function (res) {
-        r.fetching = false;
-        if (gen !== r.gen) return;
-        if (res.status === 200 && res.json) {
-          apply(r, res.json);
-          r.fetched = true;
-          r.sig = sig;
-          r.failedAt = 0;
-          if (r.state === "queued" || r.state === "running") startPoll(r, POLL_MS);
-          paintViews(r);
-        } else if (res.status === 404) {
-          apply(r, null);
-          r.fetched = true;
-          r.sig = sig;
-          paintViews(r);
-        } else r.failedAt = Date.now(); // stay quiet; the button still works
-      },
-      function () {
-        r.fetching = false;
-        r.failedAt = Date.now();
-      }
-    );
+    r.fetched = true;
+    r.sig = sig;
+    var kept = p.smart;
+    if (kept && kept.result && typeof kept.result === "object") {
+      apply(r, {
+        state: "ready",
+        result: kept.result,
+        usage: kept.usage,
+        provider: kept.provider,
+        model: kept.model,
+        generatedAt: kept.createdAt,
+        current: kept.sig === sig
+      });
+    } else if (r.state === "ready") apply(r, null);
+    paintViews(r);
   }
 
   function fail(r, msg) {
@@ -380,22 +387,37 @@
     r.holding = !!(AQ.smartmagic && AQ.smartmagic.begin(pid, magicHooks(r, pid))); // the 3 s "charge" + the reveal burst (smart-magic.js)
     paintViews(r);
     hooks.announce("Arranging");
-    var sent = AQ.api && AQ.api.flush ? AQ.api.flush() : Promise.resolve(); // the server must have the latest videos before it analyses them
-    sent
-      .catch(noop)
-      .then(function () {
-        return request("POST", runPath(pid), {});
+    var keys =
+      AQ.aiKeys && AQ.aiKeys.forTask ? AQ.aiKeys.forTask("smart") : Promise.resolve({ provider: null, headers: {} });
+    keys
+      .then(function (t) {
+        var body = { playlist: playlistBody(S.get(pid) || p) };
+        if (t.provider) body.provider = t.provider;
+        return AQ.api.request("POST", "/api/v1/smart", body, { timeout: 20000, headers: t.headers });
       })
       .then(
         function (res) {
           if (gen !== r.gen) return;
           r.posting = false;
-          if ((res.status === 200 || res.status === 202) && res.json !== undefined) {
+          if ((res.status === 200 || res.status === 202) && res.json) {
             r.fetched = true;
             r.sig = sigOf(S.get(pid) || p);
             r.failedAt = 0;
+            var j = res.json;
+            if (j.state === "ready" && j.result) {
+              apply(r, j);
+              keepResult(r);
+              finished(r, true);
+              return;
+            }
+            var jobId = str(String(j.jobId || j.job_id || ""), 64);
+            if (!jobId) {
+              fail(r, "Smart arrange started, but the server did not say which run to follow.");
+              return;
+            }
+            r.jobId = jobId;
             r.state = "queued";
-            r.current = true; // the first GET (cached runs answer "ready" at once) decides what happens next
+            r.current = true;
             startPoll(r, 300);
             paintViews(r);
             return;
