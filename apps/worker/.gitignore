@@ -1,0 +1,14 @@
+.venv
+.env
+output/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+*.egg-info/
+build/
+dist/
+
+# disk cache of transcripts and LLM answers
+.cache/
+.tmp/

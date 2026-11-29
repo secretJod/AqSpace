@@ -1,0 +1,51 @@
+# Production overlay for prod-mac (the self-hosted Mac). Layered on top of docker-compose.yml:
+#
+#   docker compose -p aqspace -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d
+#
+# deploy/README.md and .github/workflows/deploy.yml explain the whole flow. What changes vs. dev:
+#   - State lives OUTSIDE the release directory, in ${AQ_DATA_DIR}, so a new release (a fresh copy of
+#     the repo) never touches the database, generated notes or the Whisper model.
+#   - Images are tagged with the commit (aqspace-notes-ai:<sha>) so the previous release can be
+#     restarted instantly for a rollback, without rebuilding.
+#   - restart: unless-stopped, memory/CPU limits sized for an 8 GB Mac, /dev tools off.
+#   - Public traffic arrives through the Cloudflare Worker URL (PUBLIC_ORIGIN), which is the only
+#     cross-origin page allowed to write (TUNNEL_ORIGINS).
+#   - Host port 8200 (prod-mac slot 2, registry prod_cred/PORTS.md), on 127.0.0.1 only: only the local
+#     cloudflared reaches it. aq-api still listens on 5180 inside its container.
+
+services:
+  notes-ai:
+    image: "aqspace-notes-ai:${GIT_SHA:?GIT_SHA must be set}"
+    restart: unless-stopped
+    mem_limit: 2560m
+    cpus: 2.5
+    environment:
+      LNA_PROVIDER_FALLBACK: "1"
+    volumes: !override
+      - ${AQ_DATA_DIR:?AQ_DATA_DIR must be set}/output:/app/backend/output
+      - ${AQ_DATA_DIR}/tmp:/app/backend/.tmp
+      - ${AQ_DATA_DIR}/whisper-models:/app/.tools/whisper-models
+    ports: !override
+      - "127.0.0.1:8200:5180"
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  aq-api:
+    image: "aqspace-api:${GIT_SHA:?GIT_SHA must be set}"
+    restart: unless-stopped
+    mem_limit: 384m
+    cpus: 1.0
+    environment:
+      NODE_ENV: production
+      AQ_DEV_TOOLS: "0"
+      AQ_DEVLOG_DIR: ""
+      TUNNEL_ORIGINS: "${PUBLIC_ORIGIN:?PUBLIC_ORIGIN must be set (the workers.dev URL)}"
+      PY_NOTES_PROVIDER: "${PY_NOTES_PROVIDER:-gemini}"
+      AUTH_MODE: "${AUTH_MODE:-local}"
+      GOOGLE_REDIRECT_URI: "${PUBLIC_ORIGIN}/api/v1/auth/google/callback"
+    volumes: !override
+      - ${AQ_DATA_DIR}/api:/app/api/data
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
