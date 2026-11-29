@@ -83,6 +83,7 @@ test("CORS: local origins allowed, foreign origins get no CORS headers and canno
     });
     assert.equal(r.status, 204);
     assert.match(r.headers.get("access-control-allow-methods"), /PATCH/);
+    assert.match(r.headers.get("access-control-allow-headers"), /X-AQ-AI-Key, X-AQ-Groq-Key/);
     r = await t.call("OPTIONS", "/api/v1/playlists", undefined, { Origin: "https://evil.example" });
     assert.equal(r.headers.get("access-control-allow-origin"), null);
   } finally {
@@ -93,14 +94,15 @@ test("CORS: local origins allowed, foreign origins get no CORS headers and canno
 test("body handling: invalid JSON, too large, wrong content type", async () => {
   const t = await startApp({ overrides: { bodyLimit: "1kb" } });
   try {
-    let r = await t.post("/api/v1/playlists", "{not json");
+    let r = await t.post("/api/v1/migration/complete", "{not json");
     assert.equal(r.status, 400);
     assert.match(r.json.error, /JSON/);
-    r = await t.post("/api/v1/playlists", { name: "x", description: "y".repeat(5000) });
+    r = await t.post("/api/v1/migration/complete", { counts: {}, pad: "y".repeat(5000) });
     assert.equal(r.status, 413);
-    r = await t.call("POST", "/api/v1/playlists", "name=x", { "content-type": "application/x-www-form-urlencoded" });
+    r = await t.call("POST", "/api/v1/migration/complete", "counts=x", {
+      "content-type": "application/x-www-form-urlencoded"
+    });
     assert.equal(r.status, 400); // forms are not accepted
-    assert.equal(t.db.prepare("SELECT COUNT(*) AS n FROM playlists").get().n, 0);
   } finally {
     await t.close();
   }

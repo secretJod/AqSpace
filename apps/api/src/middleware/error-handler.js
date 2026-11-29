@@ -22,7 +22,18 @@ export function notFoundHandler(_req, _res, next) {
 // ---------------------------------------------------------------------------
 
 // Error codes the UI understands; only these are sent back as `code`, so internal codes (SQLite, Node) never leak.
-const PUBLIC_CODES = new Set(["py_offline", "not_in_playlist", "auth_required", "ai_key_required"]);
+const PUBLIC_CODES = new Set([
+  "py_offline",
+  "auth_required",
+  "ai_key_required",
+  "insecure_transport",
+  "invalid_video_id",
+  "invalid_language",
+  "not_cached",
+  "cache_unavailable",
+  "moved_to_browser",
+  "migration_mismatch"
+]);
 
 /**
  * Express error handler: turns any error into {error, code?} with a sensible status.

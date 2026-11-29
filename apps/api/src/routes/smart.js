@@ -1,9 +1,12 @@
-/* smart.js - /api/v1/playlists/:id/smart : "smart arrange" runs (a language model orders the videos) for a playlist.
+/* smart.js - /api/v1/smart : "smart arrange" runs (a language model orders a playlist's videos).
 
+   What:  POST /smart {playlist: {title, videos: [{videoId, title, durationSec?}]}, provider?, model?} + X-AQ-AI-Key
+          GET  /smart/:jobId
+   The playlist lives in the user's browser, so it comes with the request; nothing is stored here.
    How it fits: mounted in routes/index.js; the logic lives in services/smart-service.js.
    Read next: routes/youtube-import.js */
 import { Router } from "express";
-import { slug } from "../utils/validate.js";
+import { readAiKeys } from "../utils/ai-key-headers.js";
 
 /**
  * @param {object} smart  the smart service (services/smart-service.js)
@@ -12,19 +15,23 @@ import { slug } from "../utils/validate.js";
  */
 export function smartRoutes(smart, heavyLimiter) {
   const router = Router();
-
-  /** GET /playlists/:id/smart - the latest run of the playlist (state "none" when there is none). */
-  router.get("/playlists/:id/smart", async (req, res) => {
-    res.json(await smart.status(req.user, slug(req.params.id)));
+  router.use("/smart", (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
   });
 
   /**
-   * POST /playlists/:id/smart - starts a run. 202 = a new run was started, 200 = an identical run already exists.
-   * Errors: 404 unknown playlist, 422 too few or too many videos, 429 worker busy, 503 py_offline.
+   * POST /smart - starts a run: 202 with its status (jobId to poll).
+   * Errors: 400 bad input / insecure_transport, 409 ai_key_required, 422 too few or too many videos,
+   *         429 worker busy, 503 py_offline.
    */
-  router.post("/playlists/:id/smart", heavyLimiter, async (req, res) => {
-    const out = await smart.start(req.user, slug(req.params.id));
-    res.status(out.started ? 202 : 200).json(out.status);
+  router.post("/smart", heavyLimiter, async (req, res) => {
+    res.status(202).json(await smart.start(req.body, readAiKeys(req)));
+  });
+
+  /** GET /smart/:jobId - the run's state; "ready" includes the result. */
+  router.get("/smart/:jobId", async (req, res) => {
+    res.json(await smart.status(req.params.jobId));
   });
 
   return router;
