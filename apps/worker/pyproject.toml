@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lecture-notes-ai"
-version = "0.1.0"
+version = "0.5.0"
 description = "Turn a YouTube lecture into hand-drawn 'field notebook' study notes (PDF + HTML) with the AI provider of your choice."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -24,7 +24,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-web = ["flask>=3.0", "flask-cors>=4.0", "python-dotenv>=1.0"]
+web = ["flask>=3.0", "flask-cors>=4.0", "python-dotenv>=1.0", "huggingface_hub>=0.24"]
 dev = ["pytest>=8", "ruff>=0.6"]
 # Local speech-to-text for videos without captions (CPU int8). The model downloads on first use
 # into <repo>/.tools/whisper-models; imageio-ffmpeg ships a static ffmpeg into the venv.

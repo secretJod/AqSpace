@@ -5,7 +5,9 @@
             - middleware:  every HTTP request to this server (layer "api", "ui" or "dev");
             - wrapFetch:   every call this server makes to the Python worker (layer "worker");
             - change():    notes / smart job state changes (passed to the services as onChange).
-   Privacy: never stores query strings, headers, cookies or bodies; ids in paths are masked.
+   Privacy: every entry is built from a fixed list of fields (method, masked path, status, ms, layer; job events
+          add job id, video id, state, stage and pct). Query strings, headers (so the AI key headers too), cookies
+          and bodies are never on that list, so a key can never reach the ring buffers or the JSONL files.
    How it fits: created in app.js when config.devTools is on (AQ_DEV_TOOLS != "0").
    Read next: dev/dev-router.js */
 import { maskPath } from "./mask-path.js";

@@ -17,7 +17,8 @@ else
   echo "Docker is not running; skipping container and image cleanup."
 fi
 
-# Repo-local runtime data, caches, dependencies and generated output.
+# Repo-local runtime data, caches, dependencies and generated output. .data also holds the
+# Hugging Face client state (.data/hf) and the shared notes cache outbox (.data/notes-cache).
 rm -rf .data .run .pip-cache .npm-cache apps/.npm-cache .tools .gh-config models .playwright-mcp .cache .tmp \
        apps/api/data apps/api/node_modules \
        apps/web/node_modules \

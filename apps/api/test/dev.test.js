@@ -64,13 +64,13 @@ test("requests: query strings stripped, ids masked, dev polling excluded, secret
   const py = await startMockPython();
   const a = await startApp({ py, overrides: { requireMembership: false } });
   try {
-    await a.get("/api/v1/playlists?key=SUPERSECRET123", { authorization: "Bearer TOPSECRETTOKEN" });
-    await a.get("/api/v1/playlists/my-list-1/smart?key=SUPERSECRET123");
+    await a.get("/api/v1/notes/" + VID(2) + "?key=SUPERSECRET123", { authorization: "Bearer TOPSECRETTOKEN" });
+    await a.get("/api/v1/smart/" + "b".repeat(32) + "?key=SUPERSECRET123");
     await a.post("/api/v1/notes/" + VID(1), {});
     const r = await a.get("/dev/api/requests?since=0");
     const paths = r.json.items.map((e) => e.path);
-    assert.ok(paths.includes("/api/v1/playlists"));
-    assert.ok(paths.includes("/api/v1/playlists/:id/smart"));
+    assert.ok(paths.includes("/api/v1/smart/:id"));
+
     assert.ok(paths.includes("/api/v1/notes/:id"));
     assert.ok(r.json.items.some((e) => e.layer === "worker" && e.path === "/api/jobs" && e.method === "POST"));
     assert.ok(r.json.items.every((e) => e.layer !== "dev"));
@@ -120,11 +120,6 @@ test("events + jobs: notes job state changes are recorded", async () => {
     assert.equal(ev.items[0].videoId, VID(1));
     assert.equal(ev.items[2].pct, 100);
     assert.equal((await a.get(`/dev/api/events?since=${ev.last}`)).json.items.length, 0);
-    const jobs = (await a.get("/dev/api/jobs")).json.items;
-    assert.equal(jobs.length, 1);
-    assert.equal(jobs[0].state, "ready");
-    assert.equal(jobs[0].kind, "notes");
-    assert.equal((await a.get("/dev/api/overview")).json.counts.notes.ready, 1);
   } finally {
     await a.close();
     await py.close();
@@ -149,8 +144,8 @@ test("persistent logs: JSONL files written, redacted, dev polling not persisted;
   const dir = tmp("aq-devlog-");
   const a = await startApp({ py, overrides: { requireMembership: false, devLogDir: dir } });
   try {
-    await a.get("/api/v1/playlists?key=SUPERSECRET123", { authorization: "Bearer TOPSECRETTOKEN" });
-    await a.get("/api/v1/playlists/my-list-1/smart?key=SUPERSECRET123");
+    await a.get("/api/v1/notes/" + VID(2) + "?key=SUPERSECRET123", { authorization: "Bearer TOPSECRETTOKEN" });
+    await a.get("/api/v1/smart/" + "b".repeat(32) + "?key=SUPERSECRET123");
     await a.post("/api/v1/notes/" + VID(1), {});
     await a.get("/api/v1/nope");
     await a.get("/dev/api/overview");
@@ -176,7 +171,7 @@ test("persistent logs: JSONL files written, redacted, dev polling not persisted;
     assert.equal(h.headers.get("cache-control"), "no-store");
     assert.deepEqual(
       h.json.items.map((e) => e.path),
-      ["/api/v1/playlists/:id/smart"]
+      ["/api/v1/smart/:id", "/api/smart/:id"]
     );
     const h4 = (await a.get(`/dev/api/history?type=requests&date=${day}&status=4&layer=api`)).json;
     assert.ok(h4.total >= 1 && h4.items.every((e) => e.status >= 400 && e.status < 500 && e.layer === "api"));

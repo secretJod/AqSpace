@@ -2,7 +2,8 @@
 
    What:  json() for API calls that answer JSON, raw() for files we stream to the browser.
           When the worker cannot be reached, both throw a 503 HttpError with code "py_offline".
-   How it fits: created in app.js and passed to the notes / smart services and some routes.
+   How it fits: created in app.js and passed to the notes / smart / assistant / migration services and some routes.
+          AI keys travel to the worker only inside JSON bodies (api_key / groq_key), never in a path or query.
    Safety: only fixed, validated paths are ever requested, redirects are refused, and
           assertPyUrl() refuses a non-local worker address unless ALLOW_REMOTE_PY=1.
    Read next: services/notes-service.js */
@@ -71,10 +72,20 @@ export function createPyClient({ baseUrl, timeoutMs = 10_000, fetchImpl = fetch 
     return { status: res.status, headers: res.headers, json: data };
   }
 
-  /** Raw response (body not consumed) for streaming files through. */
-  async function raw(path, { method = "GET", timeout = 30_000 } = {}) {
+  /**
+   * Raw response (body not consumed) for streaming files through, e.g. the gzip notes from the cache.
+   * `body` (a Buffer) is sent as is with `contentType`, e.g. a gzip envelope for POST /api/render/pdf.
+   * The worker never sets Content-Encoding on cached notes, so fetch hands the stored bytes through unchanged.
+   */
+  async function raw(path, { method = "GET", timeout = 30_000, body, contentType } = {}) {
     try {
-      return await fetchImpl(baseUrl + path, { method, redirect: "error", signal: AbortSignal.timeout(timeout) });
+      return await fetchImpl(baseUrl + path, {
+        method,
+        redirect: "error",
+        signal: AbortSignal.timeout(timeout),
+        headers: body !== undefined ? { "Content-Type": contentType || "application/octet-stream" } : undefined,
+        body
+      });
     } catch (e) {
       throw offlineError(e);
     }

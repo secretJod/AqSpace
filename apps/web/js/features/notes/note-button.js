@@ -229,7 +229,7 @@
         if (opts.onView) opts.onView(video);
         else {
           var l = jobs.urls(id);
-          if (l) window.open(l.html, "_blank", "noopener");
+          if (l && l.html) window.open(l.html, "_blank", "noopener");
         }
       } else if (st.state === "error") jobs.retry(id);
       else if (st.state === "none") jobs.start(video);

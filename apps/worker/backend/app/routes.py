@@ -6,7 +6,10 @@ Routes:
                                                   -> 200 {ok:true} | {ok:false, kind, error}
     POST /api/ask                                 answer a question from the user's own notes
                                                   -> 200 {answer, found, citations, used_notes}
-    POST /api/jobs                                start a lecture -> notes job      -> 202 {job_id}
+    GET  /api/health                              {ok, version, commit, notesFormat, notesCache}
+    POST /api/jobs                                start a lecture -> notes job
+                                                  -> 200 {cached:true, cache_key} | 202 {job_id, cache_key}
+    GET  /api/jobs?cache_key=<hash>               the queued/running job for that cache key, or 404
     GET  /api/jobs/<id>                           job progress
     GET  /api/jobs/<id>/notes.json | notes.pdf | notes.html
     GET  /api/jobs/<id>/draft.html                live preview: pages finished so far (running jobs)
@@ -14,6 +17,10 @@ Routes:
                                                   (optional api_key overrides the server key)
     GET  /api/smart/<id>                          its progress / result
     GET  /api/playlist?url=...                    list the videos of a YouTube playlist (metadata only)
+    GET  /api/cache/key?video_id=&language=       {cache_key, format_version, language, cached}
+    GET  /api/cache/<hash>                        the cached gzip envelope (stream) | 404 | 503
+    GET  /api/cache/<hash>/notes.pdf | notes.html render the cached notes
+    POST /api/render/pdf                          render a PDF from a gzip envelope body (nothing stored)
 
 How it fits
     ``register_routes(app, state)`` is called by ``server.create_app``. Long work runs in
@@ -34,13 +41,14 @@ import time
 import uuid
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, request, send_file
+from flask import Flask, Response, current_app, jsonify, request, send_file
 
 from .helpers import redact, slugify
 from .jobs import run_note_job, run_smart_job
 from .providers import provider_rows, provider_table, server_key
 from .settings import (
     BYOK_PROVIDERS,
+    CACHE_KEY_RE,
     CSP_NOTES,
     ENV_KEYS,
     JOB_ID_RE,
@@ -51,6 +59,7 @@ from .settings import (
     VIDEO_ID_RE,
 )
 from .state import State
+from .version import APP_VERSION, GIT_COMMIT
 
 log = logging.getLogger("lna")
 
@@ -61,6 +70,11 @@ log = logging.getLogger("lna")
 def bad(msg: str, code: int = 400) -> tuple[Response, int]:
     """A JSON error response: {"error": msg} with status ``code``."""
     return jsonify(error=msg), code
+
+
+def bad_code(code: str, msg: str, status: int = 400) -> tuple[Response, int]:
+    """A JSON error with a machine-readable ``code``: {"error": msg, "code": code}."""
+    return jsonify(error=msg, code=code), status
 
 
 def clean_key(value: object, label: str) -> tuple[str | None, str | None]:
@@ -126,6 +140,26 @@ def notes_page_csp(html: str) -> str:
 
 def register_routes(app: Flask, state: State) -> None:
     """Attach every route listed at the top of this file to ``app``; handlers share ``state``."""
+
+    # ------------------------------------------------------------------------------------------
+    # 2. Health
+    # ------------------------------------------------------------------------------------------
+    @app.get("/api/health")
+    def health() -> Response:
+        """GET /api/health -> {ok, version, commit, notesFormat, notesCache: "ok" | "degraded" | "off"}.
+
+        Never fails because of the notes cache: a cache problem only shows as ``degraded``.
+        """
+        from notes_engine.notes_schema import NOTES_FORMAT_VERSION
+
+        cache = state.notes_cache
+        return jsonify(
+            ok=True,
+            version=APP_VERSION,
+            commit=GIT_COMMIT,
+            notesFormat=NOTES_FORMAT_VERSION,
+            notesCache=cache.status() if cache is not None else "off",
+        )
 
     # ------------------------------------------------------------------------------------------
     # 3. Providers
@@ -194,16 +228,18 @@ def register_routes(app: Flask, state: State) -> None:
 
     @app.post("/api/ask")
     def ask() -> Response | tuple[Response, int]:
-        """POST /api/ask {question, provider, api_key?, model?, jobs:[{job_id, video_id, title}]}.
+        """POST /api/ask {question, provider, api_key?, model?, notes:[{video_id, title, notes}]}.
 
-        Answers a question from the user's own finished notes. Called only by aq-api, which picks
-        the jobs (so only that user's notes are read). ``api_key`` null means the server's key.
+        Answers a question from the notes the API sends inline (the browser's own copies; ``notes`` is
+        the validated notes object). The older form ``jobs:[{job_id, video_id, title}]`` still works.
+        ``api_key`` null means the server's key. At most 20 inline notes and 5 MB, else 413.
         -> 200 {answer, found, citations:[{video_id, title, heading, start_sec}], used_notes, provider}
         Errors: 400 invalid input, 422 {error, kind} for a bad key / quota / network.
         Privacy: neither the key nor the question is logged, only lengths and counts.
         """
         from notes_engine import assistant
 
+        request.max_content_length = current_app.config["MAX_RENDER_BYTES"]  # inline notes need room
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return bad("Send a JSON body with a question.")
@@ -234,11 +270,26 @@ def register_routes(app: Flask, state: State) -> None:
             if j.get("title") is not None and not isinstance(j.get("title"), str):
                 return bad("A title must be text.")
         jobs = [{**j, "title": (j.get("title") or "")[:200]} for j in jobs]
+        inline = data.get("notes")
+        if inline is not None:
+            if not isinstance(inline, list) or not all(isinstance(n, dict) for n in inline):
+                return bad("Send the notes as a list of {video_id, title, notes}.")
+            if len(inline) > assistant.MAX_INLINE_NOTES:
+                return bad(f"Ask about at most {assistant.MAX_INLINE_NOTES} notes at a time.", 413)
+            for n in inline:
+                vid = n.get("video_id")
+                if vid not in (None, "") and not (isinstance(vid, str) and VIDEO_ID_RE.match(vid)):
+                    return bad("A video id looks invalid.")
+                if n.get("title") is not None and not isinstance(n.get("title"), str):
+                    return bad("A title must be text.")
+                if not isinstance(n.get("notes"), dict):
+                    return bad("Every item needs its notes object.")
+            inline = [{**n, "title": (n.get("title") or "")[:200]} for n in inline]
 
         # no key at all is only an error once there is something to ask the model about
         api_key = api_key or server_key(provider)
         try:
-            result = assistant.answer_question(question, provider, api_key, model, jobs, state.output_dir)
+            result = assistant.answer_question(question, provider, api_key, model, jobs, state.output_dir, notes=inline)
         except assistant.AskError as e:
             log.info("ask (%s): failed, kind=%s", provider, e.kind)
             return jsonify(error=redact(str(e), (api_key,))[:300], kind=e.kind), 422
@@ -246,10 +297,10 @@ def register_routes(app: Flask, state: State) -> None:
             log.error("ask crashed (%s): %s", provider, type(e).__name__)
             return jsonify(error="Couldn't answer right now. Please try again.", kind="other"), 422
         log.info(
-            "ask (%s): question_len=%d jobs=%d used=%d found=%s citations=%d",
+            "ask (%s): question_len=%d notes=%d used=%d found=%s citations=%d",
             provider,
             len(question),
-            len(jobs),
+            len(inline) if inline is not None else len(jobs),
             result["used_notes"],
             result["found"],
             len(result["citations"]),
@@ -261,11 +312,15 @@ def register_routes(app: Flask, state: State) -> None:
     # ------------------------------------------------------------------------------------------
     @app.post("/api/jobs")
     def create_job() -> tuple[Response, int]:
-        """POST /api/jobs {url, provider, api_key?, model?, groq_key?} -> 202 {job_id}.
+        """POST /api/jobs {url, provider, language?, api_key?, model?, groq_key?}.
 
-        Errors: 400 for invalid input or a missing key, 429 when busy or rate-limited, 503 when the
-        engine cannot be imported.
+        -> 200 {cached:true, cache_key} when the shared cache already has these notes (no key needed),
+        -> 202 {job_id, cache_key} for the job already running for that cache key, or a new job.
+        Errors: 400 for invalid input or a missing key (``code: invalid_language`` for a bad language),
+        429 when busy or rate-limited, 503 when the engine cannot be imported.
         """
+        from notes_engine.notes_cache import CacheKeyError, cache_key, normalize_language
+
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return bad("Send a JSON body with at least a YouTube url and a provider.")
@@ -288,16 +343,10 @@ def register_routes(app: Flask, state: State) -> None:
         groq_key, err = clean_key(data.get("groq_key"), "Groq key")
         if err:
             return bad(err)
-        api_key = api_key or server_key(provider) or None
-        if provider in KEYLESS:
-            api_key = None  # never forward a typed key to the local server
-        elif not api_key:
-            return bad(
-                f"No API key for {table[provider]['label']}. Paste one in the form, "
-                f"or put {ENV_KEYS[provider]} in backend/.env."
-            )
-        # Whisper fallback key: request > env > the main key when the provider is Groq
-        groq_key = groq_key or server_key("groq") or (api_key if provider == "groq" else None) or None
+        try:
+            language = normalize_language(data.get("language"))
+        except CacheKeyError as e:
+            return bad_code(e.code, str(e))
 
         model, ok = clean_model(data.get("model"))
         if not ok:
@@ -309,14 +358,40 @@ def register_routes(app: Flask, state: State) -> None:
         except ImportError:
             return bad("The notes engine is not fully installed yet.", 503)
         try:
-            ingest.parse_video_id(url)
+            video_id = ingest.parse_video_id(url)
         except Exception as e:
             if isinstance(e, getattr(ingest, "IngestError", ())):
                 return bad(str(e) or "That does not look like a YouTube link.")
             return bad("That does not look like a YouTube link.")
+        try:
+            key = cache_key(video_id, language)
+        except CacheKeyError:
+            return bad("That does not look like a YouTube link.")
+
+        # A cache hit needs no AI key and no AI call.
+        if state.notes_cache is not None and state.notes_cache.lookup(key):
+            return jsonify(cached=True, cache_key=key), 200
+        with state.lock:
+            running = state.running_job_for(key)
+        if running is not None:
+            return jsonify(job_id=running["id"], cache_key=key), 202
+
+        api_key = api_key or server_key(provider) or None
+        if provider in KEYLESS:
+            api_key = None  # never forward a typed key to the local server
+        elif not api_key:
+            return bad(
+                f"No API key for {table[provider]['label']}. Paste one in the form, "
+                f"or put {ENV_KEYS[provider]} in backend/.env."
+            )
+        # Whisper fallback key: request > env > the main key when the provider is Groq
+        groq_key = groq_key or server_key("groq") or (api_key if provider == "groq" else None) or None
 
         with state.lock:
             state.prune_memory()
+            running = state.running_job_for(key)  # another request may have started it meanwhile
+            if running is not None:
+                return jsonify(job_id=running["id"], cache_key=key), 202
             if state.active_count() >= state.max_active:
                 return bad("The server is busy with other lectures right now. Please wait a minute and try again.", 429)
             if state.rate_limited():
@@ -329,6 +404,7 @@ def register_routes(app: Flask, state: State) -> None:
                 "stage": "transcript",
                 "pct": 0,
                 "message": "Queued...",
+                "cache_key": key,
                 "created": now,
                 "updated": now,
             }
@@ -339,9 +415,25 @@ def register_routes(app: Flask, state: State) -> None:
             name=f"job-{job_id[:8]}",
             daemon=True,
             args=(state, job_id, url, provider, api_key, model, groq_key),
+            kwargs={"video_id": video_id, "language": language},
         )
         thread.start()
-        return jsonify(job_id=job_id), 202
+        return jsonify(job_id=job_id, cache_key=key), 202
+
+    @app.get("/api/jobs")
+    def job_for_cache_key() -> Response | tuple[Response, int]:
+        """GET /api/jobs?cache_key=<hash> -> the queued or running job for that hash; 404 when none.
+
+        Lets aq-api find a running job by hash after its own restart, without keeping a job table.
+        """
+        key = request.args.get("cache_key", "")
+        if not CACHE_KEY_RE.match(key):
+            return bad_code("invalid_cache_key", "The cache key must be 64 lowercase hex characters.")
+        with state.lock:
+            job = state.running_job_for(key)
+        if job is None:
+            return bad("No running job for that cache key.", 404)
+        return jsonify(state.public(job))
 
     @app.get("/api/jobs/<job_id>")
     def job_status(job_id: str) -> Response | tuple[Response, int]:
@@ -414,7 +506,10 @@ def register_routes(app: Flask, state: State) -> None:
         """Serve a notebook page with a CSP that allows exactly its own inline scripts (404 when missing)."""
         if path is None:
             return bad("File not found.", 404)
-        html = path.read_text(encoding="utf-8", errors="replace")
+        return html_response(path.read_text(encoding="utf-8", errors="replace"))
+
+    def html_response(html: str) -> Response:
+        """Return a notebook page with a CSP that allows exactly its own inline scripts."""
         # file:// font URLs (used for the PDF render) cannot load inside an http page: point them at /static
         html = re.sub(r"file:///[^\"')\s]*?/static/fonts/", "/static/fonts/", html)
         resp = Response(html, mimetype="text/html")
@@ -590,3 +685,144 @@ def register_routes(app: Flask, state: State) -> None:
         if not isinstance(data, dict):
             return bad("Couldn't read that playlist from YouTube. Please try again in a moment.", 502)
         return jsonify(data)
+
+    # ------------------------------------------------------------------------------------------
+    # 8. Shared notes cache
+    # ------------------------------------------------------------------------------------------
+    @app.get("/api/cache/key")
+    def cache_key_lookup() -> Response | tuple[Response, int]:
+        """GET /api/cache/key?video_id=&language= -> {cache_key, format_version, language, cached}.
+
+        ``cached`` comes from the in-memory index (no network call). Errors: 400 ``invalid_video_id`` /
+        ``invalid_language``.
+        """
+        from notes_engine.notes_cache import CacheKeyError, cache_key, normalize_language
+        from notes_engine.notes_schema import NOTES_FORMAT_VERSION
+
+        try:
+            language = normalize_language(request.args.get("language"))
+            key = cache_key(request.args.get("video_id", ""), language)
+        except CacheKeyError as e:
+            return bad_code(e.code, str(e))
+        cached = state.notes_cache is not None and state.notes_cache.lookup(key)
+        return jsonify(cache_key=key, format_version=NOTES_FORMAT_VERSION, language=language, cached=cached)
+
+    def open_cached(key: str):
+        """Open a cached file: ``(download, None)`` or ``(None, error response)`` (400 / 404 / 503)."""
+        from notes_engine.notes_cache import StoreUnavailable
+
+        if not CACHE_KEY_RE.match(key or ""):
+            return None, bad_code("invalid_cache_key", "The cache key must be 64 lowercase hex characters.")
+        cache = state.notes_cache
+        if cache is None or not cache.enabled:
+            return None, bad_code("not_cached", "These notes are not in the shared cache.", 404)
+        try:
+            download = cache.open(key)
+        except StoreUnavailable:
+            log.warning("notes cache unreachable while reading %s", key)
+            return None, bad_code("cache_unavailable", "The shared notes cache is unreachable right now.", 503)
+        if download is None:
+            return None, bad_code("not_cached", "These notes are not in the shared cache.", 404)
+        return download, None
+
+    @app.get("/api/cache/<key>")
+    def cache_file(key: str) -> Response | tuple[Response, int]:
+        """GET /api/cache/<hash> -> the stored gzip envelope, byte for byte, streamed (no Content-Encoding).
+
+        Errors: 400 ``invalid_cache_key``, 404 ``not_cached``, 503 ``cache_unavailable``.
+        """
+        from notes_engine.notes_schema import NOTES_FORMAT_VERSION
+
+        download, err = open_cached(key)
+        if err:
+            return err
+        resp = Response(download.iter_bytes(), mimetype="application/gzip", direct_passthrough=True)
+        if download.length is not None:
+            resp.headers["Content-Length"] = str(download.length)
+        resp.headers["ETag"] = f'"{key}"'
+        resp.headers["X-AQ-Notes-Key"] = key
+        resp.headers["X-AQ-Notes-Format"] = NOTES_FORMAT_VERSION
+        return resp
+
+    def cached_notes(key: str):
+        """The validated notes of a cached file: ``(notes, None)`` or ``(None, error response)``."""
+        from notes_engine.notes_cache import EnvelopeError, decode_envelope
+
+        download, err = open_cached(key)
+        if err:
+            return None, err
+        try:
+            return decode_envelope(download.read_all(), expect_key=key)["notes"], None
+        except EnvelopeError as e:
+            log.warning("notes cache: rejected file %s (%s)", key, e)
+            return None, bad_code("not_cached", "These notes are not in the shared cache.", 404)
+        except Exception as e:
+            log.warning("notes cache: read of %s failed (%s)", key, type(e).__name__)
+            return None, bad_code("cache_unavailable", "The shared notes cache is unreachable right now.", 503)
+
+    def pdf_response(notes: dict) -> Response | tuple[Response, int]:
+        """Render ``notes`` to a PDF in a scratch file, return it and delete the file."""
+        try:
+            pdf = state.load_modules()[2]
+        except ImportError:
+            return bad("The notes engine is not fully installed yet.", 503)
+        scratch = state.output_dir / "_render"
+        scratch.mkdir(parents=True, exist_ok=True)
+        out = scratch / f"{uuid.uuid4().hex}.pdf"
+        try:
+            pdf.render_pdf(notes, str(out))
+            data = out.read_bytes()
+        except Exception as e:
+            if isinstance(e, getattr(pdf, "PdfError", ())):
+                return bad(str(e)[:300] or "The PDF could not be drawn.", 502)
+            log.error("render_pdf failed: %s", redact(f"{type(e).__name__}: {e}"))
+            return bad("The PDF could not be drawn.", 502)
+        finally:
+            out.unlink(missing_ok=True)
+        title = (notes.get("meta") or {}).get("title", "") if isinstance(notes.get("meta"), dict) else ""
+        resp = Response(data, mimetype="application/pdf")
+        resp.headers["Content-Disposition"] = f'attachment; filename="{slugify(title)}-notebook.pdf"'
+        return resp
+
+    @app.get("/api/cache/<key>/notes.pdf")
+    def cache_pdf(key: str) -> Response | tuple[Response, int]:
+        """GET /api/cache/<hash>/notes.pdf -> the cached notes as a PDF (404 / 503 like the file route)."""
+        notes, err = cached_notes(key)
+        return err if err else pdf_response(notes)
+
+    @app.get("/api/cache/<key>/notes.html")
+    def cache_html(key: str) -> Response | tuple[Response, int]:
+        """GET /api/cache/<hash>/notes.html -> the cached notes as the notebook page."""
+        notes, err = cached_notes(key)
+        if err:
+            return err
+        try:
+            pdf = state.load_modules()[2]
+            return html_response(pdf.render_html(notes))
+        except ImportError:
+            return bad("The notes engine is not fully installed yet.", 503)
+        except Exception as e:
+            log.error("render_html failed: %s", redact(f"{type(e).__name__}: {e}"))
+            return bad("The notebook page could not be drawn.", 502)
+
+    @app.post("/api/render/pdf")
+    def render_pdf_from_body() -> Response | tuple[Response, int]:
+        """POST /api/render/pdf, body = a gzip notes envelope (``Content-Type: application/gzip``, max 5 MB).
+
+        Renders notes that exist only in the browser (migrated notes, private copies). Nothing is
+        stored or shared. Errors: 415 wrong content type, 413 too large, 400 not a valid envelope.
+        """
+        from notes_engine.notes_cache import EnvelopeError, decode_envelope
+
+        if request.mimetype != "application/gzip":
+            return bad_code("unsupported_media_type", "Send the notes as an application/gzip envelope.", 415)
+        request.max_content_length = current_app.config["MAX_RENDER_BYTES"]
+        body = request.get_data(cache=False)
+        try:
+            env = decode_envelope(body, require_current=False)
+            from notes_engine.notes_schema import validate_notes
+
+            notes = validate_notes(env["notes"])
+        except (EnvelopeError, ValueError):
+            return bad_code("invalid_envelope", "That is not a valid notes file.")
+        return pdf_response(notes)

@@ -62,10 +62,12 @@ export function cors(req, res, next) {
   if (isLocal) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.append("Vary", "Origin");
+    // The notes hand-off carries its cache key and format in headers the page script must be able to read.
+    res.setHeader("Access-Control-Expose-Headers", "X-AQ-Notes-Key, X-AQ-Notes-Format");
     if (req.method === "OPTIONS") {
-      // preflight
+      // preflight; the AI key headers are the only custom request headers (utils/ai-key-headers.js)
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-AQ-AI-Key, X-AQ-Groq-Key");
       res.setHeader("Access-Control-Max-Age", "600");
       return res.status(204).end();
     }
