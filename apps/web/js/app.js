@@ -1336,7 +1336,12 @@
       else renderNotFound();
     } else if (r.name === "dashboard" || r.name === "settings" || r.name === "ai" || SOON[r.name]) renderScreen(r.name);
     else renderHome();
-    $("#storage-warning").hidden = S.storageOk();
+    var warn = $("#storage-warning");
+    warn.hidden = S.storageOk();
+    if (!warn.hidden)
+      warn.textContent = S.storageFull()
+        ? "This browser's storage is full, so your latest changes are not saved. Free some space, or export your data in Settings."
+        : "Browser storage is unavailable, so your changes will be lost when you close this tab.";
     if (pendingFocus) {
       var f = pendingFocus;
       pendingFocus = null;
@@ -1356,6 +1361,43 @@
     var h = $("[data-focus-fallback]", view);
     if (h) h.focus({ preventScroll: true });
   });
+  /* Some of this account's data is still on the server only (the move into this browser did not finish).
+     The server keeps it for 90 days after the release; every sign-in in that time tries again. */
+  function dataBanner() {
+    var M = AQ.migration;
+    var box = $("#data-banner");
+    if (!box || !M || !M.needsBanner()) return;
+    box.textContent = "";
+    var why =
+      M.state() === "skipped"
+        ? "Some of your AQspace data is still on the server, and this browser cannot keep it (private window or blocked site data). Open AQspace in a normal window to move it here."
+        : M.state() === "failed-quota"
+          ? "Some of your AQspace data is still on the server: this browser's storage is full. Free some space and reload to move it here."
+          : "Some of your AQspace data is still on the server: moving it into this browser did not finish.";
+    box.appendChild(document.createTextNode(why + " It is kept on the server for 90 days, then deleted. "));
+    if (M.state() !== "skipped") {
+      var again = u.el("button", "btn btn--ghost btn--sm banner__act", "Try again");
+      again.type = "button";
+      again.addEventListener("click", function () {
+        location.reload();
+      });
+      box.appendChild(again);
+    }
+    box.hidden = false;
+  }
+  /* "v0.5.0 · a1b2c3d4e5f6" in the footer, so a deployed copy and a local one compare at a glance. */
+  function versionFooter() {
+    var foot = $("#app-version");
+    if (!foot || !AQ.api || !AQ.api.health) return;
+    AQ.api.health().then(function (h) {
+      var text = AQ.settingsView && AQ.settingsView.versionText ? AQ.settingsView.versionText(h, false) : "";
+      foot.textContent = text ? "AQspace " + text : "";
+      foot.hidden = !text;
+    });
+  }
+
   S.subscribe(render);
   render();
+  dataBanner();
+  versionFooter();
 })();

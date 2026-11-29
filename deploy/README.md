@@ -28,6 +28,11 @@ dev Mac ──push──▶ preview/latest ──merge──▶ main ──▶ C
 | variable | `AUTH_MODE` | `google` (recommended for a public URL) or `local` |
 | variable | `PUBLIC_ORIGIN` | `https://aqspace.<subdomain>.workers.dev` |
 | variable | `PY_NOTES_PROVIDER` | `gemini` (default) |
+| variable | `NOTES_CACHE_REPO` | `karanDevSu/aqspace-notes-cache`, the shared notes cache; with `HF_TOKEN` it turns the cache on (worker only) |
+
+The workflow also sets `APP_VERSION` (from `package.json`) and `GIT_COMMIT` (12-character commit) for
+both containers, so `/api/v1/health` shows which release is running. The worker keeps the Hugging Face
+client state and the upload outbox in `<data dir>/hf` and `<data dir>/notes-cache`.
 
 Google sign-in: add `<PUBLIC_ORIGIN>/api/v1/auth/google/callback` to the OAuth client's redirect URIs.
 
@@ -35,3 +40,15 @@ Google sign-in: add `<PUBLIC_ORIGIN>/api/v1/auth/google/callback` to the OAuth c
 
 Use `ssh deploy@prod-mac`, then `prodctl status`, `prodctl logs aqspace`, `prodctl rollback aqspace`, or `prodctl backup`.
 The full runbook lives on prod-mac in `~/prod/docs/` (owner: secret).
+
+## Production settings and secrets
+
+The deploy workflow reads its settings from this repo's GitHub `production` environment. They are
+managed from a local, git-ignored file:
+
+1. Copy `deploy/env.production.example` to `deploy/.env.production` and fill in the values.
+2. Run `scripts/push-prod-env.sh` to upload them (`--clean` also deletes secrets missing from the file).
+3. Re-run the Deploy workflow (`scripts/gh.sh workflow run Deploy --ref main`) so the app picks them up.
+
+Lines under `# [secrets]` become hidden environment secrets; lines under `# [variables]` become
+visible environment variables. Never commit `deploy/.env.production`.

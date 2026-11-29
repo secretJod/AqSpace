@@ -2,9 +2,12 @@
    ai-assistant.js - the AI tab (#/ai): ask questions about your own notes (AQ.aiAssistant)
 
    Who calls it: app.js mounts it for #/ai with `AQ.aiAssistant.mount(view)` and calls `destroy()` on leave.
-   What it does: sends POST /api/v1/ai/ask {question, playlistId?} and shows the answer with citation chips
+   What it does: sends POST /api/v1/ai/ask {question, provider, context} and shows the answer with citation chips
      that open the lecture at the cited time. A 409 {code:"ai_key_required"} goes to AQ.aiKeys.handleError,
      which leads to the Settings page and retries once the key is saved. Key setup never lives on this tab.
+   Context: the server keeps no notes, so the request carries them: the notes saved in this browser for the
+     chosen playlist (or for every playlist), up to MAX_CONTEXT bytes, as [{videoId, title, notes}]. The
+     user's key travels in the X-AQ-AI-Key header (AQ.aiKeys.forTask).
    Privacy: the conversation is kept in memory for this page session only. It is never written to storage.
    Safety: answers come from a model, so they are rendered by a small allow-list renderer (paragraphs, bold,
      inline code, code blocks, lists) that builds DOM nodes with textContent. No innerHTML anywhere.
@@ -15,6 +18,37 @@
   var AQ = (window.AQ = window.AQ || {});
 
   var MAX_LEN = 500;
+  var MAX_CONTEXT = 1900 * 1024; // the API accepts 2 MB; leave room for the question and the JSON around it
+
+  /* The notes this question may use: [{videoId, title, notes}] for the chosen playlist (or all of them). */
+  function contextFor(playlistId) {
+    var S = AQ.store,
+      N = AQ.notesJobs;
+    if (!S || !N || typeof N.local !== "function") return Promise.resolve([]);
+    var titles = {};
+    var lists = playlistId ? [S.get(playlistId)].filter(Boolean) : S.all();
+    lists.forEach(function (p) {
+      p.videos.forEach(function (v) {
+        if (!titles[v.id]) titles[v.id] = v.title;
+      });
+    });
+    var ids = (N.readyIds ? N.readyIds() : []).filter(function (id) {
+      return !!titles[id];
+    });
+    return Promise.all(ids.map(N.local)).then(function (recs) {
+      var out = [],
+        size = 0;
+      recs.forEach(function (rec) {
+        if (!rec || !rec.notes) return;
+        var item = { videoId: rec.videoId, title: titles[rec.videoId], notes: rec.notes };
+        var n = JSON.stringify(item).length;
+        if (size + n > MAX_CONTEXT) return; // too much: the first lectures in the playlist win
+        size += n;
+        out.push(item);
+      });
+      return out;
+    });
+  }
   var conversation = []; // [{question, scopeLabel, state:"loading"|"done"|"error", res?, error?}], session only
   var scope = ""; // playlist id, "" = all notes
   var redraw = null; // draw() of the mounted screen, so answers that arrive after leaving and coming back still show
@@ -300,30 +334,38 @@
       t.state = "loading";
       t.error = null;
       draw();
-      var body = { question: t.question };
-      if (t.playlistId) body.playlistId = t.playlistId;
-      AQ.api.request("POST", "/api/v1/ai/ask", body, { timeout: 90000 }).then(
-        function (r) {
-          if (r.status === 200 && r.json) {
-            t.state = "done";
-            t.res = r.json;
-          } else {
-            t.state = "error";
-            t.error = errorText(r);
-            if (r.status === 409 && AQ.aiKeys && AQ.aiKeys.handleError) {
-              AQ.aiKeys.handleError(r.json, function () {
-                ask(t);
-              });
+      var keys =
+        AQ.aiKeys && AQ.aiKeys.forTask
+          ? AQ.aiKeys.forTask("assistant")
+          : Promise.resolve({ provider: null, headers: {} });
+      Promise.all([keys, contextFor(t.playlistId)])
+        .then(function (rs) {
+          var body = { question: t.question, context: rs[1] };
+          if (rs[0].provider) body.provider = rs[0].provider;
+          return AQ.api.request("POST", "/api/v1/ai/ask", body, { timeout: 90000, headers: rs[0].headers });
+        })
+        .then(
+          function (r) {
+            if (r.status === 200 && r.json) {
+              t.state = "done";
+              t.res = r.json;
+            } else {
+              t.state = "error";
+              t.error = errorText(r);
+              if (r.status === 409 && AQ.aiKeys && AQ.aiKeys.handleError) {
+                AQ.aiKeys.handleError(r.json, function () {
+                  ask(t);
+                });
+              }
             }
+            if (redraw) redraw();
+          },
+          function () {
+            t.state = "error";
+            t.error = errorText(null);
+            if (redraw) redraw();
           }
-          if (redraw) redraw();
-        },
-        function () {
-          t.state = "error";
-          t.error = errorText(null);
-          if (redraw) redraw();
-        }
-      );
+        );
     }
 
     form.addEventListener("submit", function (e) {

@@ -128,8 +128,37 @@ def draft_writer(state: State, job: dict, job_dir, transcript: dict, llm, pdf, s
 # ----------------------------------------------------------------------------------------------
 # 3. Note job
 # ----------------------------------------------------------------------------------------------
+def share_notes(state: State, notes: dict, video_id: str | None, language: str | None) -> None:
+    """Queue finished notes for the shared cache when they are complete (any provider or model).
+
+    Never raises: a cache problem must not fail the user's job. Only the notes, video id and language
+    go into the cache; keys, job ids and user data never do.
+    """
+    cache = state.notes_cache
+    if cache is None or not cache.enabled or not video_id:
+        return
+    from notes_engine.notes_cache import is_complete
+
+    if not is_complete(notes):
+        log.info("notes cache: result not complete, not shared")
+        return
+    try:
+        cache.put(notes, video_id, language)
+    except Exception as e:
+        log.warning("notes cache: could not queue notes (%s)", type(e).__name__)
+
+
 def run_note_job(
-    state: State, job_id: str, url: str, provider: str, api_key: str, model: str | None, groq_key: str | None
+    state: State,
+    job_id: str,
+    url: str,
+    provider: str,
+    api_key: str,
+    model: str | None,
+    groq_key: str | None,
+    *,
+    video_id: str | None = None,
+    language: str | None = None,
 ) -> None:
     """Turn one lecture into notes; runs in a background thread started by ``POST /api/jobs``.
 
@@ -146,6 +175,8 @@ def run_note_job(
         api_key: provider key, or None for keyless providers.
         model: model name, or None for the provider default.
         groq_key: key for Groq Whisper speech-to-text on videos without captions.
+        video_id: the YouTube id; with ``language`` it decides the shared cache entry the notes go to.
+        language: the notes language (normalised; None means "en").
     """
     job = state.jobs[job_id]
     secrets = [api_key, groq_key]
@@ -194,6 +225,7 @@ def run_note_job(
         )
         job_dir.mkdir(parents=True, exist_ok=True)
         (job_dir / "notes.json").write_text(json.dumps(notes, ensure_ascii=False, indent=2), encoding="utf-8")
+        share_notes(state, notes, video_id, language)
         try:  # prefer the notes' own title if the model produced a nicer one
             notes_title = (notes.get("meta") or {}).get("title")
             if notes_title:

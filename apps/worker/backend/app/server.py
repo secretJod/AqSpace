@@ -22,6 +22,7 @@ the server starts even when one of them is missing or broken.
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 from flask import Flask
@@ -30,7 +31,7 @@ from flask_cors import CORS
 from .helpers import cleanup_old_jobs
 from .routes import register_routes
 from .security import register_security
-from .settings import BACKEND_DIR, DEFAULT_OUTPUT_DIR, ENGINE_DIR, LOCAL_ORIGIN_RE
+from .settings import BACKEND_DIR, DEFAULT_DATA_DIR, DEFAULT_OUTPUT_DIR, ENGINE_DIR, LOCAL_ORIGIN_RE
 from .state import State
 
 try:  # python-dotenv is in requirements, but never let a missing .env library kill the server
@@ -48,6 +49,9 @@ DEFAULT_CONFIG = {
     "MAX_CONTENT_LENGTH": 64 * 1024,
     "CLEANUP_ON_START": True,
     "LOAD_DOTENV": True,
+    "DATA_DIR": None,  # None: LNA_DATA_DIR or settings.DEFAULT_DATA_DIR
+    "NOTES_CACHE": None,  # None: built from the environment (tests pass a NotesCache over a fake store)
+    "MAX_RENDER_BYTES": 5 * 1024 * 1024,  # POST /api/render/pdf body (gzip envelope)
 }
 
 
@@ -88,7 +92,18 @@ def create_app(config: dict | None = None) -> Flask:
     state = State(output_dir, int(cfg["MAX_ACTIVE_JOBS"]), tuple(cfg["RATE_LIMIT"]))
     app.extensions["lna"] = state
 
-    # 5. CORS (only local pages may call the API), security, routes
+    # 5. Shared notes cache (off unless HF_TOKEN and NOTES_CACHE_REPO are set)
+    if cfg["NOTES_CACHE"] is not None:
+        state.notes_cache = cfg["NOTES_CACHE"]
+    else:
+        from notes_engine.notes_cache import from_env
+
+        data_dir = Path(cfg["DATA_DIR"] or os.environ.get("LNA_DATA_DIR") or DEFAULT_DATA_DIR)
+        state.notes_cache = from_env(data_dir)
+        state.notes_cache.start()
+    app.config["MAX_RENDER_BYTES"] = int(cfg["MAX_RENDER_BYTES"])
+
+    # 6. CORS (only local pages may call the API), security, routes
     CORS(
         app,
         resources={r"/api/*": {"origins": [LOCAL_ORIGIN_RE]}},

@@ -20,6 +20,7 @@ import { createNotesService } from "./services/notes-service.js";
 import { createSmartService } from "./services/smart-service.js";
 import { createAiKeysService } from "./services/ai-keys-service.js";
 import { createAssistantService } from "./services/assistant-service.js";
+import { createMigrationService } from "./services/migration-service.js";
 import { localAuth, LOCAL_USER } from "./middleware/local-auth.js";
 import { createGoogleAuth } from "./middleware/google-auth.js";
 import { securityHeaders } from "./middleware/security-headers.js";
@@ -32,9 +33,6 @@ import { fontRoutes } from "./routes/fonts.js";
 import { uiStaticRoutes } from "./routes/ui-static.js";
 import { createTracker } from "./dev/tracker.js";
 import { devRoutes } from "./dev/dev-router.js";
-
-/** Reported by GET /api/v1/health; keep in step with package.json. */
-const VERSION = "0.1.0";
 
 /**
  * Builds the Express app with every service wired in.
@@ -70,9 +68,10 @@ export function createApp(config, deps = {}) {
 
   const onChange = tracker ? tracker.change : null;
   const ai = createAiKeysService({ db, py, config, clock });
-  const notes = createNotesService({ db, repo, py, ai, config, clock, onChange });
-  const smart = createSmartService({ db, repo, py, ai, config, clock, onChange });
-  const assistant = createAssistantService({ db, repo, py, ai });
+  const notes = createNotesService({ py, ai, config, onChange });
+  const smart = createSmartService({ py, ai, config, onChange });
+  const assistant = createAssistantService({ py, ai });
+  const migration = createMigrationService({ db, py, ai });
   // AUTH_MODE=google: Google sign-in with server-side sessions; otherwise the single local user.
   const google =
     config.authMode === "google" && !deps.authenticate
@@ -125,13 +124,14 @@ export function createApp(config, deps = {}) {
       smart,
       ai,
       assistant,
+      migration,
       config,
       authenticate,
       google,
       localUserId: LOCAL_USER.id,
       generalLimiter,
       heavyLimiter,
-      version: VERSION
+      version: config.version
     })
   );
   app.use("/api", notFoundHandler); // e.g. /api/v2/... or /api/anything

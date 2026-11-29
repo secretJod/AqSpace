@@ -4,7 +4,7 @@
    What this file does:
      Plays a queue of lectures in the app dialog: a youtube-nocookie.com embed with previous / next.
      The YouTube IFrame Player API (loaded once, on first use) reports the real playback position, which
-     is saved per video through AQ.store (localStorage `aq.watch.v1`), so a video left half-way resumes there.
+     is saved per video through AQ.store (IndexedDB store `progress`), so a video left half-way resumes there.
 
    Depends on:
      AQ.util (el, icon, ID_RE), AQ.store (watchSave, watchInfo, learnDuration, notify) and AQ.dialog.

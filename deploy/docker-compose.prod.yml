@@ -21,10 +21,16 @@ services:
     cpus: 2.5
     environment:
       LNA_PROVIDER_FALLBACK: "1"
+      # Release identity for the worker's health (GIT_SHA is set by the release manager).
+      APP_VERSION: "${APP_VERSION:-}"
+      GIT_COMMIT: "${GIT_SHA}"
+      # HF_TOKEN and NOTES_CACHE_REPO arrive through the worker env file only; aq-api never sees them.
     volumes: !override
       - ${AQ_DATA_DIR:?AQ_DATA_DIR must be set}/output:/app/backend/output
       - ${AQ_DATA_DIR}/tmp:/app/backend/.tmp
       - ${AQ_DATA_DIR}/whisper-models:/app/.tools/whisper-models
+      - ${AQ_DATA_DIR}/hf:/app/.data/hf
+      - ${AQ_DATA_DIR}/notes-cache:/app/.data/notes-cache
     ports: !override
       - "127.0.0.1:8200:5180"
     logging:
@@ -44,6 +50,8 @@ services:
       PY_NOTES_PROVIDER: "${PY_NOTES_PROVIDER:-gemini}"
       AUTH_MODE: "${AUTH_MODE:-local}"
       GOOGLE_REDIRECT_URI: "${PUBLIC_ORIGIN}/api/v1/auth/google/callback"
+      APP_VERSION: "${APP_VERSION:-}"
+      GIT_COMMIT: "${GIT_SHA}"
     volumes: !override
       - ${AQ_DATA_DIR}/api:/app/api/data
     logging:

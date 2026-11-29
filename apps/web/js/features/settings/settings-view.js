@@ -2,20 +2,23 @@
    settings-view.js - the Settings page (#/settings, AQ.settingsView)
 
    What this file does:
-     Draws the account's Settings page. Its "AI keys" section has one row per AI provider with its state
-     (connected •••• last4, server key, failing, not connected) and Connect / Replace / Test / Remove, plus
-     "Which AI does what": a provider picker per task (notes, Smart arrange, assistant, doubts).
+     Draws the account's Settings page:
+       - "AI keys": one row per AI provider with its state (connected •••• last4, failing, not connected)
+         and Connect / Replace / Test / Remove, plus "Which AI does what", a provider picker per task;
+       - "Your data": export / import this browser's data as a file (features/settings/data-transfer.js);
+       - "About": the app version, commit and notes format the server reports (GET /api/v1/health).
      When notes or Smart arrange sent the user here (ai-keys.js), the setup card for that provider opens
      straight away and the action they clicked continues after the key is saved.
 
    How it fits:
      app.js calls `AQ.settingsView.mount(view)` for #/settings and `destroy()` when leaving. The page is
      reached from the profile menu (features/profile/profile.js). Data and the setup card come from
-     features/ai/ai-keys.js (AQ.aiKeys); requests go through AQ.api.request (/api/v1/ai...). Styles: css/ai.css.
+     features/ai/ai-keys.js (AQ.aiKeys), which keeps keys and task picks in IndexedDB; only "Test" asks the
+     server (POST /api/v1/ai/keys/<provider>/test, key in the X-AQ-AI-Key header). Styles: css/ai.css.
 
    Security:
-     Keys never pass through this page: the setup card sends them straight to the server, which only ever
-     returns their last 4 characters. All text is written with textContent, never innerHTML.
+     Keys stay in this browser. This page only shows their last 4 characters; the setup card (ai-keys.js)
+     tests and saves them. All text is written with textContent, never innerHTML.
 
    Start reading at:
      `mount()`, then `paint()`.
@@ -43,6 +46,41 @@
     return { cls: "none", text: "✗ Not connected" };
   }
 
+  /* "About": the version and commit the server runs, so a deployed copy and a local one compare at a glance. */
+  function aboutSection() {
+    var sec = el("section", "ai-set__section");
+    sec.setAttribute("aria-labelledby", "about-title");
+    var h = el("h2", "ai-set__section-title", "About");
+    h.id = "about-title";
+    sec.appendChild(h);
+    var card = el("div", "ai-set__card");
+    var line = el("p", "ai-set__note muted", "Reading the version…");
+    line.setAttribute("role", "status");
+    card.appendChild(line);
+    sec.appendChild(card);
+    var health = AQ.api && AQ.api.health ? AQ.api.health() : Promise.resolve(null);
+    health.then(function (hl) {
+      line.textContent = versionText(hl, true) || "The AQspace server is not reachable, so its version is unknown.";
+    });
+    return sec;
+  }
+  /**
+   * "v0.5.0 · a1b2c3d4e5f6 · notes format 1" from a /health reply ("" when it carries no version).
+   * @param {object|null} h The /api/v1/health reply.
+   * @param {boolean} [long] Add the notes format and a worker that runs another commit.
+   * @returns {string}
+   */
+  function versionText(h, long) {
+    if (!h || typeof h.version !== "string" || !h.version) return "";
+    var parts = ["v" + h.version.replace(/^v/, "").slice(0, 20)];
+    if (typeof h.commit === "string" && h.commit) parts.push(h.commit.slice(0, 12));
+    if (long && h.notesFormat != null) parts.push("notes format " + String(h.notesFormat).slice(0, 10));
+    var w = h.worker;
+    if (long && w && typeof w.commit === "string" && w.commit && w.commit !== h.commit)
+      parts.push("worker " + w.commit.slice(0, 12));
+    return parts.join(" · ");
+  }
+
   // ===== 2. The screen =====
   function mount(container) {
     var K = AQ.aiKeys;
@@ -65,18 +103,19 @@
       el(
         "p",
         "ai-set__lead",
-        "Connect your own free AI keys. They are used only for your own notes and Smart arrange. Each key is tested, stored encrypted for your account only and never shown again, only its last 4 characters."
+        "Connect your own free AI keys. Each key is tested, then kept in this browser only: it is never stored on the AQspace server and travels only with the requests that need it. Only its last 4 characters are shown again."
       )
     );
     var body = el("div", "ai-set__body");
     keys.appendChild(body);
     root.appendChild(keys);
+    if (AQ.dataTransfer) root.appendChild(AQ.dataTransfer.section());
+    root.appendChild(aboutSection());
     container.appendChild(root);
 
     var destroyed = false,
       off = null;
-    var phase = "loading",
-      errStatus = 0;
+    var phase = "loading";
     var rowMsg = {}; // provider -> {kind, text}
     var taskMsg = {}; // task -> {kind, text}
     var busy = {}; // "test:groq" ... -> true
@@ -110,34 +149,15 @@
       return p;
     }
 
-    function paintOffline() {
-      var box = el("div", "ai-set__card ai-set__empty");
-      box.appendChild(el("h2", "ai-set__h2", "The AQspace server is not connected"));
-      box.appendChild(
-        el("p", null, "Your AI keys are kept on the AQspace server, which this page cannot reach right now.")
-      );
-      var p = el("p", "muted", "Start it with ");
-      p.appendChild(el("code", null, "docker compose up"));
-      p.appendChild(document.createTextNode(" and reload this page."));
-      box.appendChild(p);
-      var again = btn("Check again", "btn btn--ghost btn--sm", "again");
-      again.addEventListener("click", load);
-      box.appendChild(again);
-      body.appendChild(box);
-    }
     function paintError() {
       var box = el("div", "ai-set__card ai-set__empty");
       box.setAttribute("role", "alert");
-      box.appendChild(el("h2", "ai-set__h2", "Could not load your AI connections"));
+      box.appendChild(el("h2", "ai-set__h2", "Could not read your AI keys"));
       box.appendChild(
         el(
           "p",
           "muted",
-          errStatus === 404
-            ? "This server does not support AI keys yet."
-            : "The AQspace server did not answer as expected" +
-                (errStatus ? " (status " + errStatus + ")" : "") +
-                ". Try again in a moment."
+          "This browser did not let AQspace read its saved data. Check that site data is allowed, then try again."
         )
       );
       var again = btn("Try again", "btn btn--ghost btn--sm", "again");
@@ -179,7 +199,6 @@
         var meta = [];
         if (uses.length) meta.push("Used for " + uses.join(", "));
         if (p.connected && p.checkedAt) meta.push("checked " + u.timeAgo(p.checkedAt));
-        if (!p.connected && p.serverKey) meta.push("the server's own key is used until you connect yours");
         if (meta.length) main.appendChild(el("p", "ai-row__meta", meta.join(" · ")));
         li.appendChild(main);
 
@@ -243,7 +262,7 @@
         var sel = el("select", "ai-task__select");
         sel.id = "ai-task-" + task;
         sel.setAttribute("data-k", "task:" + task);
-        // "" = no override (the server's default for this task); aq-api cannot tell "chose the default" from "no override"
+        // "" = no pick: the first provider with a saved key, else the usual default
         var nameOf = function (pid) {
           return (K.providerInfo(pid) || { label: pid }).label;
         };
@@ -259,14 +278,14 @@
           o.value = pid;
           sel.appendChild(o);
         });
-        var current = t["default"] && t.provider === t["default"] ? "" : t.provider || "";
+        var current = t.picked ? t.provider : "";
         sel.value = current;
         sel.disabled = !!busy["task:" + task];
         sel.addEventListener("change", function () {
           setTask(task, sel.value, current);
         });
         ctl.appendChild(sel);
-        var pill = el("span", "ai-pill ai-pill--" + (t.ready ? "ok" : "warn"), t.ready ? "Ready" : "Needs a key");
+        var pill = el("span", "ai-pill ai-pill--" + (t.ready ? "ok" : "warn"), t.ready ? "Ready" : "No key saved");
         ctl.appendChild(pill);
         if (!t.ready && t.provider && K.PROVIDERS[t.provider]) {
           var c = btn("Connect", "btn btn--ghost btn--sm", "tconnect:" + task);
@@ -293,8 +312,7 @@
         body.appendChild(el("p", "ai-set__note muted", "Loading your AI keys…"));
         return;
       }
-      if (phase === "offline") paintOffline();
-      else if (phase === "error") paintError();
+      if (phase === "error") paintError();
       else {
         var d = K.state();
         body.appendChild(providerRows(d));
@@ -331,28 +349,35 @@
       busy[k] = true;
       rowMsg[pid] = { kind: "busy", text: "Testing…" };
       paint();
-      AQ.api.request("POST", "/api/v1/ai/keys/" + encodeURIComponent(pid) + "/test", {}, { timeout: 45000 }).then(
-        function (r) {
-          busy[k] = false;
-          if (r.status === 200 && r.json && r.json.status === "ok") rowMsg[pid] = { kind: "ok", text: "✓ Key works" };
-          else if (r.status === 200 && r.json)
-            rowMsg[pid] = {
-              kind: "error",
-              text:
-                "⚠ " + (typeof r.json.error === "string" ? r.json.error.slice(0, 240) : label + " rejected the key.")
-            };
-          else if (r.status === 404) rowMsg[pid] = { kind: "error", text: "No " + label + " key is stored." };
-          else rowMsg[pid] = { kind: "error", text: K.failText(r) };
-          return K.refresh().catch(function () {
+      AQ.db
+        .get("aiKeys", pid)
+        .then(function (rec) {
+          if (!rec || !rec.key) return { status: 404, json: null };
+          return K.testKey(pid, rec.key);
+        })
+        .then(
+          function (r) {
+            busy[k] = false;
+            var ok = r.status === 200 && r.json && r.json.status === "ok";
+            if (ok) rowMsg[pid] = { kind: "ok", text: "✓ Key works" };
+            else if (r.status === 200 && r.json)
+              rowMsg[pid] = {
+                kind: "error",
+                text:
+                  "⚠ " + (typeof r.json.error === "string" ? r.json.error.slice(0, 240) : label + " rejected the key.")
+              };
+            else if (r.status === 404) rowMsg[pid] = { kind: "error", text: "No " + label + " key is saved." };
+            else rowMsg[pid] = { kind: "error", text: K.failText(r) };
+            // only a clear answer about the key changes its state; a busy or offline server does not
+            var verdict = ok ? "ok" : r.status === 200 ? "failing" : null;
+            return (verdict ? K.markKey(pid, verdict) : Promise.resolve()).then(paint, paint);
+          },
+          function () {
+            busy[k] = false;
+            rowMsg[pid] = { kind: "error", text: "Could not reach the AQspace server to test the key." };
             paint();
-          });
-        },
-        function () {
-          busy[k] = false;
-          rowMsg[pid] = { kind: "error", text: "Could not reach the AQspace server." };
-          paint();
-        }
-      );
+          }
+        );
     }
 
     function removeKey(pid, label, opener) {
@@ -362,7 +387,7 @@
           message:
             "Features that use " +
             label +
-            " will ask for a key again (unless the server has its own key). You can connect it again at any time.",
+            " will ask for a key again (unless the server has its own key). The key is removed from this browser; you can connect it again at any time.",
           confirmLabel: "Remove key",
           danger: true,
           opener: opener,
@@ -373,19 +398,15 @@
           busy[k] = true;
           rowMsg[pid] = { kind: "busy", text: "Removing…" };
           paint();
-          AQ.api.request("DELETE", "/api/v1/ai/keys/" + encodeURIComponent(pid)).then(
-            function (r) {
+          K.removeKey(pid).then(
+            function () {
               busy[k] = false;
-              if (r.status === 204 || r.status === 200 || r.status === 404)
-                rowMsg[pid] = { kind: "ok", text: label + " key removed." };
-              else rowMsg[pid] = { kind: "error", text: K.failText(r) };
-              return K.refresh().catch(function () {
-                paint();
-              });
+              rowMsg[pid] = { kind: "ok", text: label + " key removed." };
+              paint();
             },
             function () {
               busy[k] = false;
-              rowMsg[pid] = { kind: "error", text: "Could not reach the AQspace server." };
+              rowMsg[pid] = { kind: "error", text: "This browser could not remove the key. Reload and try again." };
               paint();
             }
           );
@@ -398,36 +419,27 @@
       if (busy[k] || provider === previous) return;
       busy[k] = true;
       taskMsg[task] = { kind: "busy", text: "Saving…" };
-      AQ.api.request("PUT", "/api/v1/ai/tasks/" + encodeURIComponent(task), { provider: provider || null }).then(
-        function (r) {
+      K.setTask(task, provider).then(
+        function (d) {
           busy[k] = false;
-          if (r.status === 200 && r.json) {
-            var used = r.json.provider || provider,
-              info = K.providerInfo(used);
-            taskMsg[task] = {
-              kind: "ok",
-              text:
-                K.TASKS[task].label +
-                " now uses " +
-                (info ? info.label : used) +
-                (provider ? "" : " (default)") +
-                (r.json.ready === false ? ". Connect a key to use it." : ".")
-            };
-            return K.refresh().catch(function () {
-              paint();
-            });
-          }
+          var t = (d && d.tasks && d.tasks[task]) || {},
+            used = t.provider || provider,
+            info = K.providerInfo(used);
           taskMsg[task] = {
-            kind: "error",
+            kind: "ok",
             text:
-              r.json && typeof r.json.error === "string" ? r.json.error.slice(0, 200) : "Could not change the provider."
+              K.TASKS[task].label +
+              " now uses " +
+              (info ? info.label : used) +
+              (provider ? "" : " (default)") +
+              (t.ready === false ? ". Connect a key to use it, unless the server has its own." : ".")
           };
-          paint(); // repaints the select with the stored (previous) provider
+          paint();
         },
         function () {
           busy[k] = false;
-          taskMsg[task] = { kind: "error", text: "Could not reach the AQspace server." };
-          paint();
+          taskMsg[task] = { kind: "error", text: "This browser could not save the choice." };
+          paint(); // repaints the select with the stored (previous) provider
         }
       );
       paint();
@@ -439,33 +451,19 @@
         phase = "loading";
         paint();
       }
-      K.settled().then(function () {
-        if (destroyed) return;
-        if (!K.connected()) {
-          phase = "offline";
+      K.refresh().then(
+        function () {
+          if (destroyed) return;
+          phase = "ready";
           paint();
-          return;
+          openIntent();
+        },
+        function () {
+          if (destroyed) return;
+          phase = "error";
+          paint();
         }
-        return K.refresh().then(
-          function () {
-            if (destroyed) return;
-            phase = "ready";
-            paint();
-            openIntent();
-          },
-          function (e) {
-            if (destroyed) return;
-            if (K.state()) {
-              phase = "ready";
-              paint();
-              return;
-            }
-            phase = "error";
-            errStatus = (e && e.status) || 0;
-            paint();
-          }
-        );
-      });
+      );
     }
 
     /* Sent here by a feature that needs a key: open that provider's setup card and continue afterwards. */
@@ -478,7 +476,7 @@
     off = K.subscribe(function () {
       if (!destroyed && phase === "ready") paint();
     });
-    if (K.state() && K.connected()) {
+    if (K.state()) {
       phase = "ready";
       paint();
     } // instant repaint from the cache when the page re-renders
@@ -496,5 +494,5 @@
     };
   }
 
-  AQ.settingsView = { mount: mount };
+  AQ.settingsView = { mount: mount, versionText: versionText };
 })();

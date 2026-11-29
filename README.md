@@ -1,8 +1,27 @@
 # AQspace
 
+[![Live app](https://img.shields.io/badge/live-aqspace.karanupadhyay1220.workers.dev-2ea44f?logo=cloudflare&logoColor=white)](https://aqspace.karanupadhyay1220.workers.dev)
+[![CI](https://github.com/secretJod/AqSpace/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/secretJod/AqSpace/actions/workflows/ci.yml)
+[![Deploy](https://github.com/secretJod/AqSpace/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/secretJod/AqSpace/actions/workflows/deploy.yml)
+![Node 24](https://img.shields.io/badge/node-24-339933?logo=node.js&logoColor=white)
+![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
+![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
+
 AQspace turns YouTube lectures into hand-drawn "field notebook" study notes, as a web page and a PDF. Paste a video or a playlist, watch it inside the app, and read the notes beside the video. Notes are written by Google Gemini by default, with automatic fallback to other providers when it is unavailable.
 
 <!-- Screenshot: add one here when the UI is final, e.g. docs/images/app.png -->
+
+**Live app: https://aqspace.karanupadhyay1220.workers.dev** (sign in with Google; every account gets its own private workspace).
+
+## Features
+
+- **Lecture notes:** paste a YouTube video or playlist and get notebook-style notes as a web page and a PDF, for videos up to 24 hours.
+- **Watch and read together:** the player and the notes side by side, with watch progress per video and playlist.
+- **Smart arrange:** puts a playlist into a sensible learning order.
+- **AI assistant:** ask questions and get answers from your own notes, with links to the exact moment in the video.
+- **Bring your own key:** add your own AI provider key on the Settings page; it is stored encrypted.
+- **Private workspaces:** Google sign-in, and each account sees only its own playlists and notes.
+
 
 ## Quick start
 
@@ -91,3 +110,7 @@ A quick tunnel address changes on every restart, so sign-in through a tunnel nee
 - [Architecture](docs/architecture.md): how the services fit together and how a request flows through them.
 - [Adding a feature](docs/adding-a-feature.md): a walkthrough across the API, worker and web app.
 - [Notes schema](apps/worker/docs/notes-schema.md): the JSON the AI writes and the renderer reads.
+
+## Deployment
+
+Every merge to `main` runs CI, then the Deploy workflow ships the app to production automatically, with a health check and automatic rollback. Production settings are managed with `scripts/push-prod-env.sh`; see [`deploy/README.md`](deploy/README.md).

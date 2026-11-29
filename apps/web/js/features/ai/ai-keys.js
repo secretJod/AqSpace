@@ -2,36 +2,41 @@
    ai-keys.js - the signed-in user's own AI keys (AQ.aiKeys)
 
    What this file does:
-     Knows which AI providers the user has connected (GET /api/v1/ai) and which provider each task uses.
+     Knows which AI providers the user has connected and which provider each task uses. Both are kept
+     in this browser (IndexedDB stores aiKeys and settings.taskProviders, core/db.js), never on the server.
      When notes or Smart arrange need a key the user has not connected, it shows a short prompt that sends
      the user to Settings (#/settings, features/settings/settings-view.js); the action they clicked runs
      once the key is saved there. It also owns the key setup card that the Settings page opens: open the
      provider's key page, follow the numbered steps, paste the key, "Test & save".
 
    How it fits:
-     Loaded by core/boot.js after ui/dialog.js (uses AQ.util, AQ.dialog, AQ.api.request). notes-jobs.js and
-     smart-arrange.js call `requireKey(task, onReady)` before starting and `handleError(json, retry)` when
-     the server answers 409 {code:"ai_key_required"}. The AI tab calls `mountKeyHint()`. Every caller
+     Loaded by core/boot.js after ui/dialog.js (uses AQ.util, AQ.dialog, AQ.db, AQ.api). notes-jobs.js,
+     smart-arrange.js and ai-assistant.js call `forTask(task)` for the provider and key headers of a request,
+     `requireKey(task, onReady)` before starting and `handleError(json, retry)` when the server answers
+     409 {code:"ai_key_required"}. The AI tab calls `mountKeyHint()`. Every caller
      guards with `if (AQ.aiKeys)`, so the app works without this file.
 
    Security:
-     The key only lives in the password input and in the body of one PUT request. It is never written to
-     browser storage, never put in a URL, and the input is cleared after saving. The server keeps it
-     encrypted, for this account only, and only ever sends back its last 4 characters.
+     The key is tested by the server (it travels in the X-AQ-AI-Key header, nothing is stored there) and
+     then saved in this browser's IndexedDB for this account only. It is sent again only in that header,
+     with the requests that need it, never in a URL or a body. Screens show only its last 4 characters.
+     Protection against script injection comes from the CSP and from never inserting untrusted HTML.
 
    Start reading at:
      `requireKey()` in section 5, then `openPrompt()` (section 4) and `openCard()` (section 3).
    ===================================================================================================== */
 
 /* AQ.aiKeys
-     requireKey(task, onReady, opts?)  task: notes|smart|assistant|doubts. Reads GET /api/v1/ai (cached briefly):
-                                       tasks[task].ready -> onReady() now; otherwise a prompt offers "Open Settings"
-                                       and onReady() runs once after the key is saved there. opts: { opener }
+     requireKey(task, onReady, opts?)  task: notes|smart|assistant|doubts. Runs onReady() now: the server may
+                                       have its own key or the notes may be shared already, so only its
+                                       409 ai_key_required (handleError) sends the user to Settings.
+     forTask(task, opts?) -> Promise<{provider, headers}>   the provider and X-AQ-* key headers for a request
      handleError(json, retry)          -> true when json.code === "ai_key_required" (same prompt, retry() after save)
      mountKeyHint(container, task)     adds "Connect a key in Settings" to a screen when the task has no key
      takeIntent()                      -> {provider, task, run} the Settings page should open (once), or null
      connect(provider, opts?)          opens the setup card; opts: { opener, task, onSaved }  (Settings page)
-     refresh() -> Promise<data|null>   re-reads GET /api/v1/ai;  state() -> the last payload;  subscribe(fn) -> off()
+     refresh() -> Promise<data>        re-reads IndexedDB;  state() -> the last payload;  subscribe(fn) -> off()
+     saveKey(), removeKey(), markKey(), setTask(), testKey()   used by the Settings page
      PROVIDERS, ORDER, TASKS, TASK_ORDER, providerInfo(), failText(), connected(), settled(), invalidate() */
 (function () {
   "use strict";
@@ -41,7 +46,6 @@
 
   // ===== 1. Providers, tasks, constants =====
   var KEY_RE = /^[A-Za-z0-9_\-.]{20,200}$/;
-  var CACHE_MS = 20000;
   var ORDER = ["gemini", "groq", "nvidia", "xai", "huggingface"];
   var PROVIDERS = {
     gemini: {
@@ -117,14 +121,14 @@
     doubts: { label: "Doubts", what: "Explaining doubts while you watch", feature: "doubt solving" }
   };
   var TASK_ORDER = ["notes", "smart", "assistant", "doubts"];
-  var DEFAULT_PROVIDER = { assistant: "groq", doubts: "nvidia" }; // notes / smart defaults come from the server config
+  var DEFAULT_PROVIDER = { notes: "gemini", smart: "gemini", assistant: "groq", doubts: "nvidia" };
 
-  // ===== 2. Server state (GET /api/v1/ai) =====
-  var data = null,
-    dataAt = 0,
-    inflight = null;
+  // ===== 2. Local state (IndexedDB: aiKeys + settings.taskProviders) =====
+  var data = null;
+  var inflight = null;
   var listeners = [];
 
+  /** True when the API answered; testing a key needs it, reading the saved keys does not. */
   function connected() {
     return !!(AQ.api && AQ.api.available && AQ.api.available() && AQ.api.request);
   }
@@ -155,64 +159,173 @@
       if (i >= 0) listeners.splice(i, 1);
     };
   }
-  function valid(j) {
-    return !!(j && Array.isArray(j.providers) && j.tasks && typeof j.tasks === "object");
+
+  /* The same shape the Settings page has always drawn: {providers: [...], tasks: {task: {provider, default, ready}}}.
+     A task uses the provider the user picked; without a pick, the first provider with a saved key; without
+     any key, the usual default (the server then uses its own key, or answers 409 ai_key_required). */
+  function build(rows, picks) {
+    var byId = {};
+    rows.forEach(function (r) {
+      if (r && r.provider) byId[r.provider] = r;
+    });
+    var providers = ORDER.map(function (id) {
+      var r = byId[id];
+      return {
+        id: id,
+        label: PROVIDERS[id].label,
+        prefix: PROVIDERS[id].prefix,
+        connected: !!(r && r.key),
+        last4: r ? r.last4 || "" : "",
+        status: r ? r.status || "ok" : "missing",
+        checkedAt: r && r.checkedAt ? new Date(r.checkedAt).toISOString() : null,
+        serverKey: false
+      };
+    });
+    var firstKey = null;
+    ORDER.forEach(function (id) {
+      if (!firstKey && byId[id] && byId[id].key) firstKey = id;
+    });
+    var tasks = {};
+    TASK_ORDER.forEach(function (t) {
+      var pick = picks && PROVIDERS[picks[t]] ? picks[t] : null;
+      var def = firstKey || DEFAULT_PROVIDER[t];
+      var provider = pick || def;
+      tasks[t] = { provider: provider, default: def, picked: !!pick, ready: !!(byId[provider] && byId[provider].key) };
+    });
+    return { providers: providers, tasks: tasks };
   }
 
-  /** Re-reads GET /api/v1/ai. Resolves the payload, or null when it could not be read (no server / old server / error). */
+  /** Re-reads the saved keys and task picks from IndexedDB. Resolves the payload (never the keys themselves). */
   function refresh() {
-    if (!connected()) return Promise.resolve(null);
     if (inflight) return inflight;
-    inflight = AQ.api.request("GET", "/api/v1/ai").then(
-      function (r) {
+    inflight = Promise.all([AQ.db.getAll("aiKeys"), AQ.db.setting("taskProviders")])
+      .then(function (rs) {
         inflight = null;
-        if (r.status === 200 && valid(r.json)) {
-          data = r.json;
-          dataAt = Date.now();
-          emit();
-          return data;
-        }
-        var err = new Error("ai " + r.status);
-        err.status = r.status;
-        err.json = r.json;
-        throw err;
-      },
-      function (e) {
+        data = build(rs[0] || [], rs[1] || {});
+        emit();
+        return data;
+      })
+      .catch(function (e) {
         inflight = null;
         throw e;
-      }
-    );
+      });
     return inflight;
   }
-  function load(force) {
-    if (!force && data && Date.now() - dataAt < CACHE_MS) return Promise.resolve(data);
+  function load() {
+    if (data) return Promise.resolve(data);
     return refresh();
   }
   function invalidate() {
-    dataAt = 0;
+    data = null;
   }
   function state() {
     return data;
   }
   function providerInfo(id) {
-    var p = PROVIDERS[id],
-      row = null;
-    if (data)
-      data.providers.forEach(function (x) {
-        if (x && x.id === id) row = x;
-      });
-    if (!p && !row) return null;
-    p = p || {};
+    var p = PROVIDERS[id];
+    if (!p) return null;
     return {
       id: id,
-      label: (row && row.label) || p.label || id,
-      short: p.short || (row && row.label) || id,
-      prefix: (row && row.prefix) || p.prefix || "",
-      keyUrl: p.keyUrl || (row && row.keyUrl) || "",
-      site: p.site || (row && row.label) || id,
-      steps: p.steps || []
+      label: p.label,
+      short: p.short,
+      prefix: p.prefix,
+      keyUrl: p.keyUrl,
+      site: p.site,
+      steps: p.steps
     };
   }
+
+  /**
+   * Save a key that the server just tested. Kept in this browser only.
+   * @param {string} pid Provider id.
+   * @param {string} key The key.
+   * @returns {Promise<void>} Rejects with the IndexedDB error (QuotaExceededError when the disk is full).
+   */
+  function saveKey(pid, key) {
+    var now = Date.now();
+    return AQ.db
+      .put("aiKeys", { provider: pid, key: key, last4: key.slice(-4), status: "ok", checkedAt: now, updatedAt: now })
+      .then(function () {
+        return refresh();
+      });
+  }
+  /** Forget a saved key. */
+  function removeKey(pid) {
+    return AQ.db.del("aiKeys", pid).then(function () {
+      return refresh();
+    });
+  }
+  /** Record the outcome of a test: "ok" or "failing". */
+  function markKey(pid, status) {
+    return AQ.db
+      .get("aiKeys", pid)
+      .then(function (r) {
+        if (!r) return;
+        r.status = status === "failing" ? "failing" : "ok";
+        r.checkedAt = Date.now();
+        return AQ.db.put("aiKeys", r);
+      })
+      .then(function () {
+        return refresh();
+      });
+  }
+  /** Pick the provider for a task ("" or null: back to the default). */
+  function setTask(task, provider) {
+    return AQ.db
+      .setting("taskProviders")
+      .then(function (picks) {
+        picks = picks && typeof picks === "object" ? picks : {};
+        if (provider && PROVIDERS[provider]) picks[task] = provider;
+        else delete picks[task];
+        return AQ.db.setSetting("taskProviders", picks);
+      })
+      .then(function () {
+        return refresh();
+      });
+  }
+  /**
+   * Ask the server to test a key (it travels in the X-AQ-AI-Key header; nothing is stored there).
+   * @param {string} pid Provider id.
+   * @param {string} key The key to test.
+   * @returns {Promise<{status: number, json: *}>} Rejects when the server cannot be reached.
+   */
+  function testKey(pid, key) {
+    var h = { "X-AQ-AI-Key": key };
+    return AQ.api.request(
+      "POST",
+      "/api/v1/ai/keys/" + encodeURIComponent(pid) + "/test",
+      {},
+      {
+        timeout: 45000,
+        headers: h
+      }
+    );
+  }
+  /**
+   * The provider and key headers a request for `task` should use.
+   * @param {string} task notes | smart | assistant | doubts
+   * @param {{groq?: boolean}} [opts] Passed to AQ.api.keyHeaders (groq: add the Groq transcription key).
+   * @returns {Promise<{provider: string|null, headers: object}>} Never rejects.
+   */
+  function forTask(task, opts) {
+    return load()
+      .catch(function () {
+        return null;
+      })
+      .then(function (d) {
+        var t = d && d.tasks ? d.tasks[task] : null;
+        var provider = t ? t.provider : DEFAULT_PROVIDER[task] || null;
+        return AQ.api.keyHeaders(provider, opts).then(function (h) {
+          return { provider: provider, headers: h };
+        });
+      });
+  }
+
+  // another tab saved or removed a key: read again
+  AQ.db.onChange(function (stores, fromOtherTab) {
+    if (fromOtherTab && (stores.indexOf("aiKeys") >= 0 || stores.indexOf("settings") >= 0))
+      refresh().catch(function () {});
+  });
 
   // ===== 3. The setup card (opened from the Settings page) =====
   var card = null; // { provider, task, callbacks: [], cleanup() }
@@ -237,7 +350,7 @@
     }, 30);
   }
 
-  /** Message for a failed PUT/POST on /ai/keys. The server's own `error` text is already friendly and key-free. */
+  /** Message for a failed key test. The server's own `error` text is already friendly and key-free. */
   function failText(r) {
     var j = r && r.json,
       s = r ? r.status : 0;
@@ -288,7 +401,7 @@
       el(
         "p",
         "aik__lead",
-        "Your key is tested, then stored encrypted on the AQspace server for your account only. Only its last 4 characters are ever shown again."
+        "Your key is tested, then kept in this browser only, for this account. It is never stored on the AQspace server, and only its last 4 characters are shown again."
       )
     );
 
@@ -448,7 +561,7 @@
         return;
       }
       if (!connected()) {
-        setStatus("error", "The AQspace server is not reachable, so the key cannot be saved right now.");
+        setStatus("error", "The AQspace server is not reachable, so the key cannot be tested right now.");
         return;
       }
       busy = true;
@@ -462,62 +575,83 @@
           ? "Testing… (this key does not start with " + info.prefix + ")"
           : "Testing…"
       );
-      AQ.api.request("PUT", "/api/v1/ai/keys/" + encodeURIComponent(pid), { key: key }, { timeout: 45000 }).then(
-        function (r) {
-          key = "";
-          busy = false;
-          save.disabled = false;
-          save.removeAttribute("aria-busy");
-          form.removeAttribute("aria-busy");
-          if (card !== me) return;
-          if (r.status === 200 && r.json && r.json.connected) {
-            done = true;
-            input.value = "";
-            input.type = "password";
-            setStatus("ok", "✓ Key works");
-            toast("✓ " + info.label + " connected");
-            announce(info.label + " key works and was saved.");
-            invalidate();
-            refresh().catch(function () {
-              /* the next requireKey reads it again */
-            });
-            var cbs = me.callbacks;
-            me.callbacks = [];
-            var onSaved = me.onSaved;
-            me.onSaved = null;
-            setTimeout(function () {
-              if (card === me) AQ.dialog.close();
-              if (onSaved) {
-                try {
-                  onSaved(r.json);
-                } catch {
-                  /* ignore */
-                }
+      var tested = key;
+      testKey(pid, tested)
+        .then(function (r) {
+          if (r.status === 200 && r.json && r.json.status === "ok")
+            return saveKey(pid, tested).then(
+              function () {
+                return r;
+              },
+              function (err) {
+                return { status: 0, json: null, saveError: err };
               }
-              cbs.forEach(function (fn) {
-                try {
-                  fn();
-                } catch (e) {
-                  if (window.console) console.error(e);
+            );
+          return r;
+        })
+        .then(
+          function (r) {
+            key = "";
+            tested = "";
+            busy = false;
+            save.disabled = false;
+            save.removeAttribute("aria-busy");
+            form.removeAttribute("aria-busy");
+            if (card !== me) return;
+            if (r.saveError) {
+              setStatus(
+                "error",
+                AQ.db.isQuotaError(r.saveError)
+                  ? "The key works, but this browser's storage is full, so it could not be saved. Free some space and try again."
+                  : "The key works, but this browser could not save it. Check that site data is allowed and try again."
+              );
+              return;
+            }
+            if (r.status === 200 && r.json && r.json.status === "ok") {
+              done = true;
+              input.value = "";
+              input.type = "password";
+              setStatus("ok", "✓ Key works");
+              toast("✓ " + info.label + " connected");
+              announce(info.label + " key works and was saved in this browser.");
+              var cbs = me.callbacks;
+              me.callbacks = [];
+              var onSaved = me.onSaved;
+              me.onSaved = null;
+              setTimeout(function () {
+                if (card === me) AQ.dialog.close();
+                if (onSaved) {
+                  try {
+                    onSaved(r.json);
+                  } catch {
+                    /* ignore */
+                  }
                 }
-              });
-            }, 650);
-            return;
+                cbs.forEach(function (fn) {
+                  try {
+                    fn();
+                  } catch (e) {
+                    if (window.console) console.error(e);
+                  }
+                });
+              }, 650);
+              return;
+            }
+            input.setAttribute("aria-invalid", "true");
+            setStatus("error", failText(r));
+            input.focus();
+          },
+          function () {
+            key = "";
+            tested = "";
+            busy = false;
+            save.disabled = false;
+            save.removeAttribute("aria-busy");
+            form.removeAttribute("aria-busy");
+            if (card !== me) return;
+            setStatus("error", "Could not reach the AQspace server. Check that it is running and try again.");
           }
-          input.setAttribute("aria-invalid", "true");
-          setStatus("error", failText(r));
-          input.focus();
-        },
-        function () {
-          key = "";
-          busy = false;
-          save.disabled = false;
-          save.removeAttribute("aria-busy");
-          form.removeAttribute("aria-busy");
-          if (card !== me) return;
-          setStatus("error", "Could not reach the AQspace server. Check that it is running and try again.");
-        }
-      );
+        );
     }
     form.addEventListener("submit", function (e) {
       e.preventDefault();
@@ -554,9 +688,7 @@
       el(
         "p",
         "modal__text",
-        "Add your own " +
-          info.label +
-          " key in Settings. It is free, takes about a minute, and is stored encrypted for your account only."
+        "Add your own " + info.label + " key in Settings. It is free, takes about a minute, and stays in this browser."
       )
     );
     var row = el("div", "modal__row");
@@ -584,9 +716,8 @@
     var box = el("div", "aik-hint");
     box.hidden = true;
     container.appendChild(box);
-    settled().then(function () {
-      if (!connected()) return;
-      load(false).then(
+    Promise.resolve().then(function () {
+      load().then(
         function (d) {
           var t = d && d.tasks ? d.tasks[task] : null;
           if (!t || t.ready || !box.isConnected) return;
@@ -620,49 +751,25 @@
     };
   }
 
-  function taskProvider(task) {
-    var t = data && data.tasks && data.tasks[task];
-    return (t && t.provider) || DEFAULT_PROVIDER[task] || null;
-  }
-
-  /** Runs onReady now when the task can run, else sends the user to Settings and runs it once after the key is saved. */
-  function requireKey(task, onReady, opts) {
+  /**
+   * Runs onReady. Kept as the one gate every AI action goes through: a cache hit needs no key and the server
+   * may have its own, so the server decides; its 409 ai_key_required is turned into the Settings prompt by
+   * handleError().
+   * @param {string} task notes | smart | assistant | doubts
+   * @param {function(): void} onReady
+   * @returns {Promise<void>}
+   */
+  function requireKey(task, onReady) {
     var go = once(onReady);
-    opts = opts || {};
-    if (!opts.opener && document.activeElement && document.activeElement !== document.body)
-      opts.opener = document.activeElement;
-    return settled()
-      .then(function () {
-        if (!connected()) {
-          go();
-          return;
-        } // no API reachable: the start reports that itself
-        return load(false).then(
-          function (d) {
-            var t = d && d.tasks ? d.tasks[task] : null;
-            if (!t || t.ready) {
-              go();
-              return;
-            } // unknown task: let the server decide (it answers 409 if needed)
-            var pid = t.provider || taskProvider(task);
-            if (!PROVIDERS[pid] || !openPrompt(pid, task, go, opts)) go(); // a provider that takes no user key: the server decides
-          },
-          function () {
-            go();
-          }
-        ); // GET /ai failed (old server?): the server enforces it anyway
-      })
-      .catch(function (e) {
-        if (window.console) console.error(e);
-        go();
-      });
+    return load()
+      .catch(function () {})
+      .then(go);
   }
 
   /** A 409 { code: "ai_key_required", provider, task } from a start -> the Settings prompt, retry after save. */
   function handleError(err, retry) {
     var j = (err && (err.code ? err : err.json || err.data || err.body)) || null;
     if (!j || j.code !== "ai_key_required") return false;
-    invalidate();
     var pid = j.provider;
     if (!PROVIDERS[pid] && !providerInfo(pid)) return false;
     return openPrompt(pid, j.task || null, typeof retry === "function" ? once(retry) : null, {});
@@ -690,6 +797,12 @@
     TASKS: TASKS,
     TASK_ORDER: TASK_ORDER,
     providerInfo: providerInfo,
-    failText: failText
+    failText: failText,
+    forTask: forTask,
+    saveKey: saveKey,
+    removeKey: removeKey,
+    markKey: markKey,
+    setTask: setTask,
+    testKey: testKey
   };
 })();

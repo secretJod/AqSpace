@@ -33,6 +33,7 @@ class State:
         self.recent_playlist: deque[float] = deque()  # separate bucket so playlist lookups can't starve note jobs
         self.recent_keytest: deque[float] = deque()  # POST /api/keys/test (each one is a real provider call)
         self.playlist_slots = threading.BoundedSemaphore(2)  # at most 2 yt-dlp playlist fetches at once
+        self.notes_cache = None  # notes_engine.notes_cache.NotesCache, set by server.create_app
 
     # --- 1. Loading the notes engine (lazy, so the server starts even if a module is broken) ---
     # Modules are looked up here so tests can monkeypatch ``load_modules`` with fakes.
@@ -67,6 +68,13 @@ class State:
     def active_count(self) -> int:
         """Return the number of note jobs that are queued or running."""
         return sum(1 for j in self.jobs.values() if j["status"] in ("queued", "running"))
+
+    def running_job_for(self, cache_key: str) -> dict | None:
+        """The queued or running note job for ``cache_key``, or None. Call with ``lock`` held."""
+        for job in self.jobs.values():
+            if job.get("cache_key") == cache_key and job["status"] in ("queued", "running"):
+                return job
+        return None
 
     def active_smart(self) -> int:
         """Return the number of smart-playlist jobs that are queued or running."""
@@ -106,7 +114,7 @@ class State:
         with self.lock:
             out = {k: job[k] for k in ("status", "stage", "pct", "message") if k in job}
             out["pages"] = int(job.get("pages") or 0)  # sections already readable in draft.html
-            for k in ("error", "meta", "links", "warning", "chunk", "chunks"):
+            for k in ("error", "meta", "links", "warning", "chunk", "chunks", "cache_key"):
                 if job.get(k):
                     out[k] = job[k]
             out["job_id"] = job["id"]

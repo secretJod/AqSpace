@@ -1,0 +1,60 @@
+/* local-data.css - pieces of the "data lives in this browser" screens: the server-data banner, the version
+   footer and the plain reading view of notes kept only in this browser (features/notes/notes-view.js).
+   Built on the tokens of styles.css; loaded after it. */
+
+/* Banner: some of this account's data is still on the server (core/migration.js) */
+.banner--info {
+  border-bottom-color: var(--line-strong);
+  color: var(--text);
+}
+.banner__act {
+  margin-left: 8px;
+}
+
+/* Footer: app version and commit from GET /api/v1/health */
+.appfoot {
+  max-width: var(--max);
+  margin: -72px auto 0;
+  padding: 0 var(--gutter) 96px;
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Notes kept only in this browser, drawn from IndexedDB */
+.nview__doc {
+  align-items: stretch;
+  text-align: left;
+  max-width: 720px;
+  width: 100%;
+}
+.nview__doc .nview__state-copy {
+  text-align: left;
+}
+.nview__doc-h {
+  margin: 18px 0 4px;
+  font: 600 15px/1.35 var(--font-body);
+  color: var(--text);
+}
+.nview__doc-list {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.nview__doc-code {
+  overflow-x: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.nview__doc-table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.nview__doc-table th,
+.nview__doc-table td {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  text-align: left;
+}

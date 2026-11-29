@@ -6,6 +6,7 @@
    Read next: app.js */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { appVersion, gitCommit } from "./app-version.js";
 
 // ---------------------------------------------------------------------------
 // 1. Paths
@@ -38,6 +39,10 @@ function int(value, fallback) {
  */
 export function loadConfig(env = process.env, overrides = {}) {
   const config = {
+    // Release identity, reported by GET /api/v1/health (APP_VERSION / GIT_COMMIT come from the deploy)
+    version: appVersion(env),
+    commit: gitCommit(env),
+
     // Loopback by default. HOST=0.0.0.0 is only for inside the container, where compose publishes the port
     // on 127.0.0.1 only, so the API is never reachable from the network directly.
     host: env.HOST || "127.0.0.1",
