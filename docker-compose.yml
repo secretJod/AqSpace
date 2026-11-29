@@ -11,8 +11,14 @@ services:
   # from the host. aq-api and the tunnel share this namespace, which is why
   # aq-api's port 5180 is published on this service.
   notes-ai:
-    build: ./apps/worker
-    env_file: ./apps/worker/backend/.env   # AI provider keys; never baked into the image
+    build:
+      context: ./apps/worker
+      args:                               # release identity (empty locally: the worker falls back to git / pyproject)
+        APP_VERSION: ${APP_VERSION:-}
+        GIT_COMMIT: ${GIT_COMMIT:-}
+    # AI provider keys and the shared notes cache settings (HF_TOKEN, NOTES_CACHE_REPO); never baked
+    # into the image. Without HF_TOKEN and NOTES_CACHE_REPO the shared cache is off.
+    env_file: ./apps/worker/backend/.env
     environment:
       # Optional local model: llama-server running natively on the host at port 8081.
       LNAI_LOCAL_URL: http://host.docker.internal:8081/v1
@@ -23,6 +29,8 @@ services:
       LNAI_WHISPER_DIR: /app/.tools/whisper-models
       LNA_CACHE_DIR: /app/backend/output/cache  # notes cache lives under the output bind mount
       LNA_TMP_DIR: /app/backend/.tmp            # scratch audio and PDF browser profiles
+      HF_HOME: /app/.data/hf                    # Hugging Face client state (bind mount below, not ~/.cache)
+      NOTES_CACHE_DIR: /app/.data/notes-cache   # upload outbox for the shared notes cache
       # NVIDIA_API_KEY, COLAB_LLM_URL and COLAB_LLM_KEY belong in apps/worker/backend/.env only.
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -32,6 +40,8 @@ services:
       - ./apps/worker/backend/output:/app/backend/output   # generated notes stay in the repo
       - ./apps/worker/backend/.tmp:/app/backend/.tmp       # scratch audio and PDF browser profiles (LNA_TMP_DIR)
       - ./.tools/whisper-models:/app/.tools/whisper-models      # Whisper model survives rebuilds
+      - ./.data/hf:/app/.data/hf                           # Hugging Face client state (HF_HOME)
+      - ./.data/notes-cache:/app/.data/notes-cache         # notes waiting to be uploaded to the shared cache
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5055/api/providers', timeout=3)"]
       interval: 5s
@@ -44,6 +54,9 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
+      args:
+        APP_VERSION: ${APP_VERSION:-}
+        GIT_COMMIT: ${GIT_COMMIT:-}
     network_mode: "service:notes-ai"
     environment:
       PY_NOTES_URL: http://127.0.0.1:5055

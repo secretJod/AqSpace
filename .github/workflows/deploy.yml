@@ -66,6 +66,8 @@ jobs:
           AUTH_MODE: ${{ vars.AUTH_MODE }}
           PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
           PY_NOTES_PROVIDER: ${{ vars.PY_NOTES_PROVIDER }}
+          NOTES_CACHE_REPO: ${{ vars.NOTES_CACHE_REPO }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
           : "${PROD_ROOT:?runner .env must set PROD_ROOT}"
@@ -78,6 +80,11 @@ jobs:
           else
             echo "::warning::AUTH_MODE=local: anyone with $PUBLIC_ORIGIN can use the app and its AI keys"
           fi
+          # Release identity: the version from package.json (scripts/check-version.sh keeps the three in
+          # sync in CI) and the 12-character commit. Both reach the image build args and the containers.
+          APP_VERSION=$(node -p 'require("./package.json").version' 2>/dev/null || sed -n 's/^  "version": "\(.*\)",/\1/p' package.json | head -n 1)
+          GIT_COMMIT=${SHA:0:12}
+          echo "release: v${APP_VERSION} ${GIT_COMMIT}"
           shared="$PROD_ROOT/apps/aqspace/shared"; mkdir -p "$shared"; umask 077
           {
             echo "AUTH_MODE=${AUTH_MODE:-local}"
@@ -86,13 +93,19 @@ jobs:
             echo "GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}"
             echo "GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}"
             echo "SESSION_SECRET=${SESSION_SECRET}"
+            echo "APP_VERSION=${APP_VERSION}"
+            echo "GIT_COMMIT=${GIT_COMMIT}"
           } > "$shared/root.env.new"
           {
             echo "GEMINI_API_KEY=${GEMINI_API_KEY}"
             echo "GROQ_API_KEY=${GROQ_API_KEY}"
             echo "NVIDIA_API_KEY=${NVIDIA_API_KEY}"
             echo "XAI_API_KEY=${XAI_API_KEY}"
+            # Shared notes cache: worker only (the API never holds the Hugging Face token).
             echo "HF_TOKEN=${HF_TOKEN}"
+            echo "NOTES_CACHE_REPO=${NOTES_CACHE_REPO}"
+            echo "APP_VERSION=${APP_VERSION}"
+            echo "GIT_COMMIT=${GIT_COMMIT}"
           } > "$shared/worker.env.new"
           mv "$shared/root.env.new" "$shared/root.env"; mv "$shared/worker.env.new" "$shared/worker.env"
 

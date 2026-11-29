@@ -23,6 +23,15 @@ WORKDIR /app
 COPY . /app
 RUN pip install ".[web,whisper]"
 
+# Hugging Face client state stays in the bind-mounted data dir, never in ~/.cache/huggingface.
+ENV HF_HOME=/app/.data/hf
+
+# Release identity for the worker's health. Declared last so a new commit only rebuilds this layer.
+#   docker build --build-arg GIT_COMMIT=$(git rev-parse --short=12 HEAD) ...
+ARG APP_VERSION=""
+ARG GIT_COMMIT=""
+ENV APP_VERSION=$APP_VERSION GIT_COMMIT=$GIT_COMMIT
+
 WORKDIR /app/backend
 EXPOSE 5055
 CMD ["python", "run.py"]
