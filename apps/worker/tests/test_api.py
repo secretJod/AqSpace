@@ -403,20 +403,21 @@ def test_live_draft_served_while_running(make_client):
 def test_concurrency_limit(make_client):
     gate = threading.Event()
     client, _, _ = make_client(make_fakes(gate=gate), MAX_ACTIVE_JOBS=2)
-    ids = [post(client).get_json()["job_id"] for _ in range(2)]
-    r = post(client)
+    # different languages are different cache keys, so these are separate jobs
+    ids = [post(client, language=lang).get_json()["job_id"] for lang in ("en", "fr")]
+    r = post(client, language="de")
     assert r.status_code == 429
     gate.set()
     for i in ids:
         wait_done(client, i)
-    assert post(client).status_code == 202
+    assert post(client, language="es").status_code == 202
 
 
 def test_rate_limit(make_client):
     client, _, _ = make_client(RATE_LIMIT=(2, 60))
-    assert post(client).status_code == 202
-    assert post(client).status_code == 202
-    assert post(client).status_code == 429
+    assert post(client, language="en").status_code == 202
+    assert post(client, language="fr").status_code == 202
+    assert post(client, language="de").status_code == 429
 
 
 def test_request_too_large(make_client):

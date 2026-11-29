@@ -20,12 +20,17 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 PROJECT_DIR = BACKEND_DIR.parent
 ENGINE_DIR = PROJECT_DIR / "notes_engine"  # fonts are served from notes_engine/static/fonts
 DEFAULT_OUTPUT_DIR = BACKEND_DIR / "output"
+# Runtime data of the shared notes cache (HF_HOME, upload outbox): the repo's .data/ in a checkout,
+# /app/.data in the container (bind-mounted to ./.data there). LNA_DATA_DIR overrides both.
+_REPO_DIR = PROJECT_DIR.parent.parent
+DEFAULT_DATA_DIR = _REPO_DIR / ".data" if (_REPO_DIR / ".git").exists() else PROJECT_DIR / ".data"
 
 # ----------------------------------------------------------------------------------------------
 # 2. Input validation patterns
 # ----------------------------------------------------------------------------------------------
 JOB_ID_RE = re.compile(r"^[0-9a-f]{32}$")  # uuid4().hex
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")  # a YouTube video id
+CACHE_KEY_RE = re.compile(r"^[0-9a-f]{64}$")  # a shared notes cache key (SHA-256 hex)
 KEY_RE = re.compile(r"^[\x21-\x7e]{1,512}$")  # printable ASCII, no whitespace
 MODEL_RE = re.compile(r"^[A-Za-z0-9._:/\-]{1,200}$")
 LOCAL_HOST_RE = re.compile(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$", re.I)
