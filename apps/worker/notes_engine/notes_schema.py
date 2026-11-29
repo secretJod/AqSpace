@@ -24,6 +24,11 @@ import json
 import re
 from typing import Any
 
+# Version of the notes JSON shape and prompts as users see them. It is part of every shared-cache key
+# (``notes_cache.key``), so bumping it makes every old cached file unreachable. Bump it only in a release
+# that also bumps the app version, when the notes shape or the prompts change visibly.
+NOTES_FORMAT_VERSION = "1"
+
 # ---------------------------------------------------------------------------
 # 1. Limits
 # ---------------------------------------------------------------------------
