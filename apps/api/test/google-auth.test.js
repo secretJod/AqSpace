@@ -100,9 +100,9 @@ test("callback creates the user (external_id = sub), sets a session, /me returns
   assert.notEqual(me.json.user.id, 1);
   assert.equal(t.db.prepare("SELECT external_id FROM users WHERE id = ?").get(me.json.user.id).external_id, "g-123");
 
-  // data is scoped to the new user
-  assert.equal((await t.post("/api/v1/playlists", { name: "Mine" }, { cookie: session })).status, 201);
-  assert.equal(t.db.prepare("SELECT count(*) n FROM playlists WHERE user_id = 1").get().n, 0);
+  // signed in: user data routes answer, retired ones say the data moved to the browser
+  assert.equal((await t.get("/api/v1/playlists", { cookie: session })).json.code, "moved_to_browser");
+  assert.equal((await t.get("/api/v1/auth/status", { cookie: session })).json.migration, "none");
 
   // second login maps to the same user
   const again = await login();
