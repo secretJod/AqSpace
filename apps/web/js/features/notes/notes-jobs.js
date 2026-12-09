@@ -186,6 +186,35 @@
     if (!e || e.state !== "running" || !e.pages || !serverMode()) return null;
     return nurl(id, "/draft");
   }
+  /* Notes restored from Google Drive arrive as a reference (cacheKey, no body). Fetch the body from the
+     shared cache the first time they are read and keep it; savedAt stays as it was, so the sync sees no
+     change. Without a server the stub comes back as it is (notes: null). */
+  function fillStub(rec) {
+    if (!serverMode()) return rec;
+    return AQ.api
+      .fetchRaw("GET", npath(rec.videoId, "/file"), undefined, { timeout: 60000 })
+      .then(function (res) {
+        if (res.status !== 200) return rec;
+        return AQ.api.readNotes(res, rec.cacheKey).then(function (env) {
+          var full = Object.assign({}, rec, {
+            notes: env.notes,
+            formatVersion: env.format_version != null ? String(env.format_version) : rec.formatVersion
+          });
+          delete full.title;
+          return AQ.db.put("notes", full).then(
+            function () {
+              return full;
+            },
+            function () {
+              return full; // a full disk: show the notes anyway
+            }
+          );
+        });
+      })
+      .catch(function () {
+        return rec;
+      });
+  }
   /**
    * The saved notes of a video.
    * @param {string} id YouTube video id.
@@ -194,6 +223,7 @@
   function local(id) {
     return AQ.db.get("notes", [id, LANG]).then(
       function (r) {
+        if (r && !r.notes && r.cacheKey) return fillStub(r);
         return r || null;
       },
       function () {

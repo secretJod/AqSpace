@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lecture-notes-ai"
-version = "0.5.0"
+version = "0.6.0"
 description = "Turn a YouTube lecture into hand-drawn 'field notebook' study notes (PDF + HTML) with the AI provider of your choice."
 readme = "README.md"
 requires-python = ">=3.10"

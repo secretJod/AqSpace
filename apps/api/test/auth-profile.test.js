@@ -75,7 +75,8 @@ test("local mode: /auth/status is signed in as the local user; /me has the full 
     signedIn: true,
     user: { id: 1, name: "local", email: null, picture: null },
     loginUrl: "/api/v1/auth/google/login",
-    migration: "none"
+    migration: "none",
+    googleClientId: null
   });
   const me = await t.get("/api/v1/me");
   assert.deepEqual(me.json, { user: { id: 1, name: "local", email: null, picture: null }, bootstrapped: false });
@@ -89,7 +90,8 @@ test("google mode: status works signed out; other routes give 401 auth_required;
     signedIn: false,
     user: null,
     loginUrl: "/api/v1/auth/google/login",
-    migration: "none"
+    migration: "none",
+    googleClientId: G.clientId
   });
   for (const p of ["/api/v1/me", "/api/v1/playlists", "/api/v1/notes/" + VID(1), "/api/v1/migration/export"]) {
     const r = await t.get(p);
@@ -218,4 +220,29 @@ test("CSP lets the UI show Google profile photos; the API CSP is unchanged", asy
     (await t.get("/api/v1/auth/status")).headers.get("content-security-policy"),
     "default-src 'none'; frame-ancestors 'self'"
   );
+});
+
+test("CSP lets the browser load Google Identity Services and reach the Drive API; YouTube entries stay", async () => {
+  t = await startApp({ withUi: true });
+  const csp = (await t.get("/")).headers.get("content-security-policy");
+  const directive = (name) => csp.split("; ").find((d) => d.startsWith(name + " ")) || "";
+  assert.match(directive("script-src"), /https:\/\/accounts\.google\.com/);
+  assert.match(directive("script-src"), /https:\/\/www\.youtube\.com/);
+  assert.match(directive("style-src"), /https:\/\/accounts\.google\.com/);
+  assert.match(directive("frame-src"), /https:\/\/accounts\.google\.com/);
+  assert.match(directive("frame-src"), /https:\/\/www\.youtube-nocookie\.com/);
+  for (const host of [
+    "https://www.googleapis.com",
+    "https://oauth2.googleapis.com",
+    "https://accounts.google.com",
+    "https://www.youtube.com"
+  ])
+    assert.ok(directive("connect-src").split(" ").includes(host), host);
+  assert.match(csp, /object-src 'none'/);
+});
+
+test("the server's own Google sign-in asks only for openid email profile (Drive is requested by the browser)", async () => {
+  await startGoogle();
+  const r = await raw("/api/v1/auth/google/login");
+  assert.equal(new URL(r.headers.get("location")).searchParams.get("scope"), "openid email profile");
 });

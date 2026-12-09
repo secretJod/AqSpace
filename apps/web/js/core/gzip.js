@@ -50,5 +50,17 @@ window.AQ = window.AQ || {};
     });
   }
 
-  AQ.gzip = { supported: supported, readJson: readJson, packJson: packJson };
+  /**
+   * Unpack gzip-compressed JSON held in a Blob (a file downloaded from Google Drive).
+   * @param {Blob} blob
+   * @returns {Promise<*>} The parsed JSON. Rejects when the bytes are not valid gzip or JSON.
+   */
+  function unpackJson(blob) {
+    if (!supported()) return Promise.reject(new Error("This browser cannot unpack files."));
+    return new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).text().then(function (t) {
+      return JSON.parse(t);
+    });
+  }
+
+  AQ.gzip = { supported: supported, readJson: readJson, packJson: packJson, unpackJson: unpackJson };
 })();
