@@ -524,8 +524,19 @@ window.AQ = window.AQ || {};
     };
   }
 
+  /**
+   * Tell this tab's listeners that stores changed outside the usual write path (Google Drive sync merged
+   * records in). Listeners see fromOtherTab = true, so features that keep their own copy read the
+   * database again. Other tabs already heard about the writes themselves.
+   * @param {Array<string>} stores
+   */
+  function announce(stores) {
+    notify(stores, true);
+  }
+
   AQ.db = {
     STORES: STORE_NAMES,
+    announce: announce,
     open: open,
     /** @returns {boolean} True when a real IndexedDB database is open (false: memory only). */
     available: function () {

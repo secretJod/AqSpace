@@ -109,6 +109,8 @@
     var body = el("div", "ai-set__body");
     keys.appendChild(body);
     root.appendChild(keys);
+    var syncSec = AQ.syncSection && AQ.syncSection.section();
+    if (syncSec) root.appendChild(syncSec);
     if (AQ.dataTransfer) root.appendChild(AQ.dataTransfer.section());
     root.appendChild(aboutSection());
     container.appendChild(root);
