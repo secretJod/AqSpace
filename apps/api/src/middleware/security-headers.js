@@ -43,7 +43,9 @@ export function securityHeaders(req, res, next) {
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader("Cross-Origin-Resource-Policy", "same-site");
-  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  // Google Identity Services opens its consent popup and reads the result through window.opener,
+  // which "same-origin" would cut off; "same-origin-allow-popups" keeps isolation for everything else.
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   res.setHeader("X-DNS-Prefetch-Control", "off");
   res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
