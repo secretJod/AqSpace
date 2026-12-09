@@ -87,15 +87,25 @@ so on. Public functions carry JSDoc.
 
 ### Load order
 
-`index.html` loads only `js/core/storage.js`, `db.js`, `gzip.js`, `migration.js` and `boot.js`. boot.js finds the
-API, asks who is signed in (`GET /api/v1/auth/status`), lets `AQ.storage` pick that account's storage, opens the
-account's IndexedDB database (moving any data the server still holds into it first), and only then loads every other script
+`index.html` loads only `js/core/storage.js`, `db.js`, `gzip.js`, `migration.js`, `sync-merge.js`, `drive-client.js`,
+`drive-sync.js` and `boot.js`. boot.js finds the API, asks who is signed in (`GET /api/v1/auth/status`), lets
+`AQ.storage` pick that account's storage, opens the account's IndexedDB database (moving any data the server still
+holds into it first, and on a device with no data offering to restore it from Google Drive), and only then loads every other script
 from its `APP_SCRIPTS` list, top to bottom, in five commented groups: core, playlist features, dashboard effects and
 streak, the dashboard, and finally `app.js`. While a file loads it may only use `AQ.*` pieces from files above it.
 Inside event handlers and render functions anything is fine, because by then every file has loaded. Optional pieces
 are checked before use (`if (AQ.split) AQ.split.reset();`), so a missing feature never breaks the page.
 
 CSS order matters too: a later file may override an earlier one.
+
+### Sync across devices (Google Drive)
+
+The account's data is also kept in one file, `aqspace-sync.json.gz`, in the hidden app-data folder of the
+user's own Google Drive, so it comes back on another device or after clearing the browser. The browser talks to
+Google directly (`core/drive-client.js`, scope `drive.appdata`); the access token stays in memory and never
+reaches the AQspace server. `core/sync-merge.js` holds the merge rules (newest record wins, deletions are
+tombstones kept 90 days) as pure functions, tested with `npm test`. `core/drive-sync.js` decides when to sync and
+draws the "Restoring your data" card; `features/settings/sync-section.js` is the Settings section.
 
 ### Data flow
 

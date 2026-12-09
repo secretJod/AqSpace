@@ -17,5 +17,10 @@ export default [
     rules: {
       "no-unused-vars": ["error", { args: "none" }]
     }
+  },
+  {
+    // node:test files for the pure parts of js/core (run with `npm test`)
+    files: ["test/**/*.js"],
+    languageOptions: { ecmaVersion: 2022, sourceType: "commonjs", globals: { ...globals.node } }
   }
 ];
