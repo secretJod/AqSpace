@@ -57,7 +57,15 @@ export function createApiRouter({
   api.use(generalLimiter);
   api.use(healthRoutes({ db, py, version, commit: config.commit }));
   if (google) api.use(google.routes); // login / callback / logout need no user
-  api.use(authStatusRoutes(repo, config.authMode, google ? google.currentUser : () => localUserId, migration.pending));
+  api.use(
+    authStatusRoutes(
+      repo,
+      config.authMode,
+      google ? google.currentUser : () => localUserId,
+      migration.pending,
+      config.authMode === "google" ? config.google.clientId : null
+    )
+  );
   api.use(authenticate);
   api.use(meRoutes(repo));
   api.use(retiredRoutes());
