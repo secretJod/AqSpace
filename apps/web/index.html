@@ -23,6 +23,7 @@
          styles.css is the base for the whole app; feature styles follow; mirror.css re-skins the dashboard
          panels, so it comes after the other dashboard files; profile.css is last so the sign-in screen wins. -->
     <link rel="stylesheet" href="css/styles.css" />
+    <link rel="stylesheet" href="css/legal.css" />
     <link rel="stylesheet" href="css/smart-magic.css" />
     <link rel="stylesheet" href="css/streak.css" />
     <link rel="stylesheet" href="css/navbar.css" />
@@ -115,6 +116,9 @@
 
     <!-- App version and commit, filled in by app.js from GET /api/v1/health -->
     <footer class="appfoot muted" id="app-version" hidden></footer>
+    <nav class="legal-links" aria-label="Legal">
+      <a href="privacy.html">Privacy Policy</a><a href="terms.html">Terms of Service</a>
+    </nav>
 
     <!-- The bottom navbar mounts here (js/features/navbar/navbar.js). -->
     <div id="navbar-root"></div>

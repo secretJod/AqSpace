@@ -1,0 +1,76 @@
+/* legal.css - styles for the public Privacy and Terms pages, and the small legal links under the app.
+   Used by privacy.html, terms.html and index.html. */
+:root {
+  --legal-bg: #fbfaf7;
+  --legal-ink: #1f2328;
+  --legal-muted: #5c6370;
+  --legal-line: #e4e1da;
+  --legal-link: #2457c5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --legal-bg: #15171a;
+    --legal-ink: #e8e6e1;
+    --legal-muted: #a3a8b0;
+    --legal-line: #2b2f35;
+    --legal-link: #8fb0ff;
+  }
+}
+body.legal {
+  margin: 0;
+  background: var(--legal-bg);
+  color: var(--legal-ink);
+  font:
+    16px/1.6 system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+}
+.legal main {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 40px 16px 64px;
+}
+.legal h1 {
+  font-size: 1.9rem;
+  margin: 0 0 4px;
+}
+.legal h2 {
+  font-size: 1.15rem;
+  margin: 32px 0 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--legal-line);
+}
+.legal .updated,
+.legal footer {
+  color: var(--legal-muted);
+  font-size: 0.9rem;
+}
+.legal a {
+  color: var(--legal-link);
+}
+.legal table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+.legal th,
+.legal td {
+  text-align: left;
+  vertical-align: top;
+  padding: 8px;
+  border-bottom: 1px solid var(--legal-line);
+}
+.legal footer {
+  margin-top: 48px;
+}
+.legal-links {
+  text-align: center;
+  font-size: 0.8rem;
+  padding: 8px 16px 16px;
+  opacity: 0.75;
+}
+.legal-links a {
+  color: inherit;
+  margin: 0 8px;
+}
