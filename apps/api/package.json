@@ -1,6 +1,6 @@
 {
   "name": "aq-api",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "AQspace HTTP API: users, sign-in, playlists, watch progress and notes records. The Python worker does the AI and media work.",
   "type": "module",
