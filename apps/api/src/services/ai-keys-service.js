@@ -24,9 +24,7 @@ import { createKeyBox } from "./key-box.js";
 export const PROVIDERS = [
   { id: "gemini", label: "Google Gemini" },
   { id: "groq", label: "Groq" },
-  { id: "nvidia", label: "NVIDIA Nemotron" },
-  { id: "xai", label: "xAI Grok" },
-  { id: "huggingface", label: "Hugging Face" }
+  { id: "nvidia", label: "NVIDIA Nemotron" }
 ];
 const BY_ID = new Map(PROVIDERS.map((p) => [p.id, p]));
 const ERROR_KINDS = ["invalid", "quota", "network", "other"];

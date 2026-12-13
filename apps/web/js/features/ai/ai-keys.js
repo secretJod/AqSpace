@@ -46,7 +46,7 @@
 
   // ===== 1. Providers, tasks, constants =====
   var KEY_RE = /^[A-Za-z0-9_\-.]{20,200}$/;
-  var ORDER = ["gemini", "groq", "nvidia", "xai", "huggingface"];
+  var ORDER = ["gemini", "groq", "nvidia"];
   var PROVIDERS = {
     gemini: {
       label: "Google Gemini",
@@ -84,32 +84,6 @@
         "Open NVIDIA Build and sign in (or create a free NVIDIA account).",
         "Click “Generate API Key”, name it AQ, choose an expiry and confirm.",
         "Copy the key. It starts with nvapi-.",
-        "Paste it below and press “Test & save”."
-      ]
-    },
-    xai: {
-      label: "xAI Grok",
-      short: "Grok",
-      prefix: "xai-",
-      keyUrl: "https://console.x.ai",
-      site: "the xAI console",
-      steps: [
-        "Open the xAI console and sign in with X, Google or your email.",
-        "Go to “API Keys”, click “Create API key” and name it AQ.",
-        "Copy the key. It starts with xai-.",
-        "Paste it below and press “Test & save”. (New xAI accounts may need credits before calls work.)"
-      ]
-    },
-    huggingface: {
-      label: "Hugging Face",
-      short: "Hugging Face",
-      prefix: "hf_",
-      keyUrl: "https://huggingface.co/settings/tokens",
-      site: "Hugging Face",
-      steps: [
-        "Open your Hugging Face access tokens page and sign in.",
-        "Click “Create new token”, pick “Fine-grained”, tick “Make calls to Inference Providers” and name it AQ.",
-        "Click “Create token” and copy it. It starts with hf_.",
         "Paste it below and press “Test & save”."
       ]
     }
