@@ -382,6 +382,8 @@ window.AQ = window.AQ || {};
           setPhase("idle", "");
         },
         function (err) {
+          // Keep the real cause visible to whoever is debugging; the status line only shows a summary.
+          if (window.console) console.warn("Drive sync failed:", err && err.status ? err.status : "", err);
           var d = describe(err);
           setPhase(d[0], d[1]);
           if (d[0] === "error") retryTimer = setTimeout(sync, RETRY_MS);

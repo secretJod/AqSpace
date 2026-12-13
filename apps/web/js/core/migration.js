@@ -396,6 +396,7 @@ window.AQ = window.AQ || {};
     },
     normalize: {
       playlist: playlist,
+      progress: progress,
       progressList: progressList,
       note: note,
       aiKey: aiKey,
