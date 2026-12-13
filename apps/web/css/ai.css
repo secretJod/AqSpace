@@ -480,3 +480,48 @@
     transition: none;
   }
 }
+
+/* A checkbox option with a title, a plain explanation and an optional warning (Settings: sync and export). */
+.ai-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-top: 12px;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
+  border-radius: 10px;
+  cursor: pointer;
+}
+.ai-opt:hover {
+  border-color: var(--muted);
+}
+.ai-opt input[type="checkbox"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  cursor: pointer;
+}
+.ai-opt__text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.ai-opt__title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+.ai-opt__hint {
+  font-size: 13px;
+  color: var(--muted);
+}
+.ai-opt__warn {
+  font-size: 13px;
+  color: #b45309;
+}
+@media (prefers-color-scheme: dark) {
+  .ai-opt__warn {
+    color: #fbbf24;
+  }
+}
