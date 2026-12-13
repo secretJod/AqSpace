@@ -31,6 +31,22 @@
   var SCHEMA = "aqspace.user-data";
   var MAX_BYTES = 200 * 1024 * 1024;
 
+  /* A checkbox with a bold title, a plain explanation under it and a warning line. */
+  function option(id, title, hint, warn) {
+    var row = el("label", "ai-opt");
+    row.htmlFor = id;
+    var box = el("input");
+    box.type = "checkbox";
+    box.id = id;
+    var text = el("span", "ai-opt__text");
+    text.appendChild(el("span", "ai-opt__title", title));
+    text.appendChild(el("span", "ai-opt__hint", hint));
+    if (warn) text.appendChild(el("span", "ai-opt__warn", warn));
+    row.appendChild(box);
+    row.appendChild(text);
+    return { row: row, box: box };
+  }
+
   function btn(label, cls) {
     var b = el("button", cls || "btn btn--ghost btn--sm", label);
     b.type = "button";
@@ -187,15 +203,14 @@
     );
     var card = el("div", "ai-set__card");
 
-    var keysRow = el("label", "ai-task__label");
-    var keysBox = el("input");
-    keysBox.type = "checkbox";
-    keysBox.id = "data-keys";
-    keysRow.htmlFor = "data-keys";
-    keysRow.appendChild(keysBox);
-    keysRow.appendChild(
-      el("span", "ai-task__what", " Include my AI keys (keep the file private: anyone with it can use them)")
+    var keysOpt = option(
+      "data-keys",
+      "Include my AI keys in the export file",
+      "Off: the file has your playlists, progress and notes only, and is safe to keep or share. On: your keys are added so a new browser is ready to use straight away.",
+      "The keys are written in plain text. Keep the file private and delete it after importing."
     );
+    var keysRow = keysOpt.row;
+    var keysBox = keysOpt.box;
 
     var row = el("div", "modal__row");
     var exp = btn("Export my data", "btn btn--white btn--sm");

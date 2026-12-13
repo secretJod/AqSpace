@@ -21,6 +21,22 @@
   var AQ = (window.AQ = window.AQ || {});
   var el = AQ.util.el;
 
+  /* A checkbox with a bold title, a plain explanation under it and a warning line. */
+  function option(id, title, hint, warn) {
+    var row = el("label", "ai-opt");
+    row.htmlFor = id;
+    var box = el("input");
+    box.type = "checkbox";
+    box.id = id;
+    var text = el("span", "ai-opt__text");
+    text.appendChild(el("span", "ai-opt__title", title));
+    text.appendChild(el("span", "ai-opt__hint", hint));
+    if (warn) text.appendChild(el("span", "ai-opt__warn", warn));
+    row.appendChild(box);
+    row.appendChild(text);
+    return { row: row, box: box };
+  }
+
   function btn(label, cls) {
     var b = el("button", cls || "btn btn--ghost btn--sm", label);
     b.type = "button";
@@ -67,15 +83,14 @@
     line.setAttribute("aria-live", "polite");
     var row = el("div", "modal__row");
 
-    var keysRow = el("label", "ai-task__label");
-    var keysBox = el("input");
-    keysBox.type = "checkbox";
-    keysBox.id = "sync-keys";
-    keysRow.htmlFor = "sync-keys";
-    keysRow.appendChild(keysBox);
-    keysRow.appendChild(
-      el("span", "ai-task__what", " Also sync my AI keys (they are then stored in your Google Drive)")
+    var keysOpt = option(
+      "sync-keys",
+      "Also sync my AI keys",
+      "Off: your Gemini, Groq and NVIDIA keys stay only on this device, and you paste them again on a new device. On: they come back automatically on every device where you sign in.",
+      "Your keys are then saved in your Google Drive. Anyone who gets into your Google account could use them."
     );
+    var keysRow = keysOpt.row;
+    var keysBox = keysOpt.box;
     keysBox.addEventListener("change", function () {
       S.setIncludeKeys(keysBox.checked);
     });
