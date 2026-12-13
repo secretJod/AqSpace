@@ -7,6 +7,7 @@ cache with no extra digest/compose model calls. Also guards the demo import side
 Offline: ingest and pdf are fakes, no model runs.
 """
 
+import shutil
 import sys
 from pathlib import Path
 
@@ -76,6 +77,8 @@ def test_crash_resume_with_cache_on_makes_no_extra_model_calls(cached_stack):
     # 3) checkpoints wiped (e.g. a new output dir): the cache alone covers digest and compose
     for p in ck.glob("*.json"):
         p.unlink()
+    # the finished job's folder goes too, or the worker would serve it as a cache hit
+    shutil.rmtree(out / d["job_id"])
     fake.calls.clear()
     d = _run(client)
     assert d["status"] == "done", d

@@ -300,6 +300,76 @@ def test_render_pdf_from_body(cached_client):
     assert client.post("/api/render/pdf", data=big, content_type="application/gzip").status_code == 413
 
 
+# --- local fallback: a finished job serves its notes while the store is off or down ---------
+@pytest.fixture
+def plain_client(tmp_path, monkeypatch):
+    """A worker whose cache is off (no store), like a run without HF_TOKEN."""
+    for var in ("GEMINI_API_KEY", "GROQ_API_KEY", "XAI_API_KEY", "HF_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
+    app = srv.create_app(
+        {
+            "OUTPUT_DIR": tmp_path / "out",
+            "LOAD_DOTENV": False,
+            "RATE_LIMIT": (100, 60),
+            "NOTES_CACHE": NotesCache(None, tmp_path / "outbox"),
+        }
+    )
+    state = app.extensions["lna"]
+    mods, _ = complete_fakes()
+    monkeypatch.setattr(state, "load_modules", lambda: mods)
+    return app.test_client(), state
+
+
+def assert_served_locally(client, state):
+    """After one finished job: key cached, file served from the job folder, POST is a hit."""
+    assert client.get(f"/api/cache/key?video_id={VID}").get_json()["cached"] is True
+    r = client.get(f"/api/cache/{KEY_EN}")
+    assert r.status_code == 200 and r.mimetype == "application/gzip"
+    assert r.headers["X-AQ-Notes-Key"] == KEY_EN and r.headers["ETag"] == f'"{KEY_EN}"'
+    assert r.headers["X-AQ-Notes-Format"] == "1" and "Content-Encoding" not in r.headers
+    env = decode_envelope(r.data, expect_key=KEY_EN)
+    assert env["notes"] == NOTES and env["video_id"] == VID
+    assert client.get(f"/api/cache/{KEY_EN}").data == r.data  # stable bytes
+    assert client.get(f"/api/cache/{KEY_EN}/notes.html").status_code == 200
+    assert client.get(f"/api/cache/{KEY_EN}/notes.pdf").status_code == 200
+    jobs_before = len(state.jobs)
+    r = client.post("/api/jobs", json={"url": GOOD_URL, "provider": "gemini"})
+    assert r.status_code == 200 and r.get_json() == {"cached": True, "cache_key": KEY_EN}
+    assert len(state.jobs) == jobs_before
+
+
+def test_cache_off_serves_finished_job(plain_client):
+    client, state = plain_client
+    assert client.get(f"/api/cache/{KEY_EN}").status_code == 404
+    job_id = post(client).get_json()["job_id"]
+    assert wait_done(client, job_id)["status"] == "done"
+    assert_served_locally(client, state)
+    assert client.get(f"/api/jobs?cache_key={KEY_EN}").status_code == 404  # only running jobs
+
+
+def test_store_down_serves_finished_job(cached_client):
+    client, store, cache = cached_client(complete_fakes())
+    store.down = True
+    job_id = post(client).get_json()["job_id"]
+    assert wait_done(client, job_id)["status"] == "done"
+    assert cache.flush() == 0  # the upload failed
+    (cache.outbox / f"{KEY_EN}.json.gz").unlink()  # and the outbox copy is gone too
+    assert_served_locally(client, client.application.extensions["lna"])
+
+
+def test_pruned_job_folder_is_a_miss(plain_client):
+    import shutil
+
+    client, state = plain_client
+    job_id = post(client).get_json()["job_id"]
+    wait_done(client, job_id)
+    shutil.rmtree(state.output_dir / job_id)
+    assert client.get(f"/api/cache/key?video_id={VID}").get_json()["cached"] is False
+    assert client.get(f"/api/cache/{KEY_EN}").get_json()["code"] == "not_cached"
+    r = client.post("/api/jobs", json={"url": GOOD_URL, "provider": "gemini"})
+    assert r.status_code == 400  # a miss again: no cache hit, and no server key so no new job
+
+
 # --- GC tool ---------------------------------------------------------------------------------
 def test_gc_removes_only_old_format(capsys):
     store = FakeStore()
