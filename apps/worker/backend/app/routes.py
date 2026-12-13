@@ -369,7 +369,7 @@ def register_routes(app: Flask, state: State) -> None:
             return bad("That does not look like a YouTube link.")
 
         # A cache hit needs no AI key and no AI call.
-        if state.notes_cache is not None and state.notes_cache.lookup(key):
+        if is_cached(key):
             return jsonify(cached=True, cache_key=key), 200
         with state.lock:
             running = state.running_job_for(key)
@@ -405,6 +405,8 @@ def register_routes(app: Flask, state: State) -> None:
                 "pct": 0,
                 "message": "Queued...",
                 "cache_key": key,
+                "video_id": video_id,
+                "language": language,
                 "created": now,
                 "updated": now,
             }
@@ -704,8 +706,39 @@ def register_routes(app: Flask, state: State) -> None:
             key = cache_key(request.args.get("video_id", ""), language)
         except CacheKeyError as e:
             return bad_code(e.code, str(e))
-        cached = state.notes_cache is not None and state.notes_cache.lookup(key)
+        cached = is_cached(key)
         return jsonify(cache_key=key, format_version=NOTES_FORMAT_VERSION, language=language, cached=cached)
+
+    def is_cached(key: str) -> bool:
+        """True when the shared cache or a finished local job holds complete notes for ``key``."""
+        if state.notes_cache is not None and state.notes_cache.lookup(key):
+            return True
+        return state.finished_notes_for(key) is not None
+
+    def local_download(key: str):
+        """The gzip envelope of the newest finished local job for ``key``, as a ``Download``; or None.
+
+        Built with the same envelope code as uploads, stamped with the job's finish time so repeated
+        reads return the same bytes.
+        """
+        import datetime as dt
+
+        from notes_engine.notes_cache import Download, build_envelope, encode_envelope
+
+        found = state.finished_notes_for(key)
+        if found is None:
+            return None
+        job, notes = found
+        try:
+            finished = dt.datetime.fromtimestamp(job.get("updated") or time.time(), dt.timezone.utc)
+            envelope = build_envelope(notes, job["video_id"], job.get("language"), now=finished)
+        except Exception as e:
+            log.warning("notes cache: local notes for %s not usable (%s)", key, type(e).__name__)
+            return None
+        if envelope["cache_key"] != key:
+            return None
+        data = encode_envelope(envelope)
+        return Download(iter((data,)), len(data))
 
     def open_cached(key: str):
         """Open a cached file: ``(download, None)`` or ``(None, error response)`` (400 / 404 / 503)."""
@@ -714,16 +747,22 @@ def register_routes(app: Flask, state: State) -> None:
         if not CACHE_KEY_RE.match(key or ""):
             return None, bad_code("invalid_cache_key", "The cache key must be 64 lowercase hex characters.")
         cache = state.notes_cache
-        if cache is None or not cache.enabled:
-            return None, bad_code("not_cached", "These notes are not in the shared cache.", 404)
-        try:
-            download = cache.open(key)
-        except StoreUnavailable:
-            log.warning("notes cache unreachable while reading %s", key)
-            return None, bad_code("cache_unavailable", "The shared notes cache is unreachable right now.", 503)
+        download = None
+        unavailable = False
+        if cache is not None and cache.enabled:
+            try:
+                download = cache.open(key)
+            except StoreUnavailable:
+                log.warning("notes cache unreachable while reading %s", key)
+                unavailable = True
         if download is None:
-            return None, bad_code("not_cached", "These notes are not in the shared cache.", 404)
-        return download, None
+            # The store is off, down or has not received the upload yet: serve this worker's own result.
+            download = local_download(key)
+        if download is not None:
+            return download, None
+        if unavailable:
+            return None, bad_code("cache_unavailable", "The shared notes cache is unreachable right now.", 503)
+        return None, bad_code("not_cached", "These notes are not in the shared cache.", 404)
 
     @app.get("/api/cache/<key>")
     def cache_file(key: str) -> Response | tuple[Response, int]:

@@ -76,6 +76,32 @@ class State:
                 return job
         return None
 
+    def finished_notes_for(self, cache_key: str) -> tuple[dict, dict] | None:
+        """The newest finished job for ``cache_key`` whose folder still has complete notes.
+
+        Returns ``(job, notes)`` or None. This lets the cache routes serve a lecture the worker made
+        itself while the shared store is off, unreachable or still uploading. Only complete notes
+        count, the same rule as uploads. Takes ``lock`` itself; do not call with it held.
+        """
+        import json
+
+        from notes_engine.notes_cache import is_complete
+
+        with self.lock:
+            done = [
+                j
+                for j in self.jobs.values()
+                if j.get("cache_key") == cache_key and j["status"] == "done" and j.get("video_id")
+            ]
+        for job in sorted(done, key=lambda j: j.get("updated", 0), reverse=True):
+            try:
+                notes = json.loads((self.output_dir / job["id"] / "notes.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if is_complete(notes):
+                return job, notes
+        return None
+
     def active_smart(self) -> int:
         """Return the number of smart-playlist jobs that are queued or running."""
         return sum(1 for j in self.smart_jobs.values() if j["status"] in ("queued", "running"))
