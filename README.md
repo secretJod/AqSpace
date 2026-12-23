@@ -83,9 +83,9 @@ To change the notes provider, set `PY_NOTES_PROVIDER` (`gemini`, `local` or `gro
 
 Back up your `.env` files before deleting the repository, and run `scripts/secret-scan.sh` before pushing.
 
-## Public link (optional)
+## Public link for local development (optional)
 
-A Cloudflare quick tunnel gives the app a temporary public HTTPS address:
+For a quick test from another device, a Cloudflare quick tunnel gives your local app a temporary public HTTPS address (production does not use this; see Deployment):
 
 ```bash
 docker compose --profile tunnel up --build
@@ -113,4 +113,4 @@ A quick tunnel address changes on every restart, so sign-in through a tunnel nee
 
 ## Deployment
 
-Every merge to `main` runs CI, then the Deploy workflow ships the app to production automatically, with a health check and automatic rollback. Production settings are managed with `scripts/push-prod-env.sh`; see [`deploy/README.md`](deploy/README.md).
+Every merge to `main` runs CI, then the Deploy workflow on a self-hosted runner ships the app to production automatically, with a health check and automatic rollback. Production is served through a zrok reserved share with a fixed name; the public `workers.dev` address forwards to it, and the API accepts that share's host name through `PUBLIC_HOSTS`. Production settings are managed with `scripts/push-prod-env.sh`; see [`deploy/README.md`](deploy/README.md).

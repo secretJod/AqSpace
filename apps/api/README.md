@@ -130,6 +130,7 @@ Start reading at `src/app.js`, then `src/routes/index.js`, then one area end to 
 | `RATE_LIMIT_HEAVY_PER_MIN`     | `20`                                                | starting notes or smart runs, YouTube imports and AI key tests, per minute          |
 | `TRUST_CF_HEADERS`             | off                                                 | `1` rate-limits each tunnel visitor by `CF-Connecting-IP` (loopback proxy only)     |
 | `TUNNEL_ORIGINS`               | empty                                               | extra page origins allowed by CORS, e.g. `https://*.trycloudflare.com`              |
+| `PUBLIC_HOSTS`                 | empty                                               | exact host names an edge forwards unchanged (e.g. a zrok share)                     |
 | `AUTH_MODE`                    | `local`                                             | `local` (one built-in user) or `google`                                             |
 | `GOOGLE_CLIENT_ID` / `_SECRET` | empty                                               | Google OAuth web client (required for `google`)                                     |
 | `GOOGLE_REDIRECT_URI`          | `http://localhost:5180/api/v1/auth/google/callback` | must match the Google Cloud Console exactly                                         |
@@ -199,7 +200,8 @@ owner's jobs.
 
 ## Security model
 
-- Listens on `127.0.0.1`; the `Host` header must be localhost (DNS-rebinding guard).
+- Listens on `127.0.0.1`; the `Host` header must be localhost or one of the exact names in `PUBLIC_HOSTS`
+  (DNS-rebinding guard). Wildcards are not accepted, so a hostile name pointed at this machine is still refused.
 - CORS only for loopback pages and `TUNNEL_ORIGINS`; a foreign `Origin` on a write is refused (403). This is the
   CSRF defence, together with JSON-only bodies and `SameSite=Lax` cookies.
 - Security headers and CSP are set by hand in `middleware/security-headers.js`; `/api` replies are `no-store`.
@@ -207,7 +209,7 @@ owner's jobs.
 - Only web asset files of `apps/web` are served: no dot-files, `_` folders, package files, docs or screenshots.
 - The worker is called only on fixed paths with validated ids, must be on loopback, and its redirects are refused.
 - Google sessions are server-side: the cookie holds a random token, the database only its SHA-256, logout deletes it.
-- `/dev` answers only on this machine: anything that came through the tunnel (proxy headers) gets a plain 404.
+- `/dev` answers only on this machine: anything that came through a tunnel or proxy (proxy headers) gets a plain 404.
 - The request log holds method, path, status and time only.
 - AI keys travel only in request bodies, are stored encrypted, are never returned (only `last4`) and never logged;
   `/ai` replies are `no-store`. A key saved by one user is never used for, or visible to, another.
