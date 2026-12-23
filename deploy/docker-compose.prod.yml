@@ -47,6 +47,8 @@ services:
       AQ_DEV_TOOLS: "0"
       AQ_DEVLOG_DIR: ""
       TUNNEL_ORIGINS: "${PUBLIC_ORIGIN:?PUBLIC_ORIGIN must be set (the workers.dev URL)}"
+      # exact public host names the edge forwards unchanged (e.g. a zrok share); empty when the edge rewrites Host
+      PUBLIC_HOSTS: "${PUBLIC_HOSTS:-}"
       PY_NOTES_PROVIDER: "${PY_NOTES_PROVIDER:-gemini}"
       AUTH_MODE: "${AUTH_MODE:-local}"
       GOOGLE_REDIRECT_URI: "${PUBLIC_ORIGIN}/api/v1/auth/google/callback"

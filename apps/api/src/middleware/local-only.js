@@ -1,6 +1,7 @@
 /* local-only.js - keeps the API reachable only from this machine's own pages.
 
-   What:  hostGuard refuses requests whose Host header is not localhost (DNS-rebinding guard).
+   What:  hostGuard refuses requests whose Host header is not localhost or one of our own public names
+          (PUBLIC_HOSTS), which guards against DNS rebinding.
           cors answers CORS only for local origins (plus TUNNEL_ORIGINS) and refuses state-changing requests from others.
           viaProxy() spots requests that came through the Cloudflare tunnel (or any reverse proxy);
           localOnly hides /dev from them (plain 404) and from any non-loopback Origin.
@@ -38,9 +39,30 @@ const isAllowedOrigin = originMatcher(process.env.TUNNEL_ORIGINS);
  * This stops DNS rebinding: a hostile site that points its own name at 127.0.0.1 still sends its own Host.
  */
 export function hostGuard(req, res, next) {
-  if (!LOCAL_HOST_RE.test(req.headers.host || "")) return next(new HttpError(403, "Forbidden host."));
+  const host = req.headers.host || "";
+  if (!LOCAL_HOST_RE.test(host) && !isPublicHost(host)) return next(new HttpError(403, "Forbidden host."));
   next();
 }
+
+/**
+ * Builds the check for our own public host names (PUBLIC_HOSTS). Some reverse proxies forward the
+ * visitor's Host unchanged instead of rewriting it to localhost, so the deployment lists the exact
+ * names it serves under. Only exact names are accepted (no wildcards), so the DNS-rebinding guard holds:
+ * a hostile name pointed at this machine is still refused.
+ *
+ * @param {string} [list]  comma-separated host names, optionally with a port, e.g. "aqspace.shares.zrok.io"
+ * @returns {(host: string) => boolean}
+ */
+export function publicHostMatcher(list = "") {
+  const hosts = new Set(
+    list
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  return (host) => hosts.has(String(host).toLowerCase()) || hosts.has(String(host).toLowerCase().replace(/:443$/, ""));
+}
+const isPublicHost = publicHostMatcher(process.env.PUBLIC_HOSTS);
 
 // ---------------------------------------------------------------------------
 // 2. CORS

@@ -65,6 +65,7 @@ jobs:
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
           AUTH_MODE: ${{ vars.AUTH_MODE }}
           PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
+          PUBLIC_HOSTS: ${{ vars.PUBLIC_HOSTS }}
           PY_NOTES_PROVIDER: ${{ vars.PY_NOTES_PROVIDER }}
           NOTES_CACHE_REPO: ${{ vars.NOTES_CACHE_REPO }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
@@ -89,6 +90,7 @@ jobs:
           {
             echo "AUTH_MODE=${AUTH_MODE:-local}"
             echo "PUBLIC_ORIGIN=${PUBLIC_ORIGIN}"
+            echo "PUBLIC_HOSTS=${PUBLIC_HOSTS}"
             echo "PY_NOTES_PROVIDER=${PY_NOTES_PROVIDER:-gemini}"
             echo "GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}"
             echo "GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}"
