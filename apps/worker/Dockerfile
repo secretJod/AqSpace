@@ -21,7 +21,9 @@ RUN printf '#!/bin/sh\nexec chromium --no-sandbox --disable-dev-shm-usage "$@"\n
 
 WORKDIR /app
 COPY . /app
-RUN pip install ".[web,whisper]"
+# The "whisper" extra minus imageio-ffmpeg: its 125 MB static ffmpeg is never used here, because
+# the apt ffmpeg above is on PATH and the worker prefers PATH. Keep the version in step with pyproject.
+RUN pip install ".[web]" "faster-whisper>=1.0"
 
 # Hugging Face client state stays in the bind-mounted data dir, never in ~/.cache/huggingface.
 ENV HF_HOME=/app/.data/hf
