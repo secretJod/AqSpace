@@ -302,7 +302,39 @@
     }
   }
 
-  if (!isPrint) window.addEventListener('resize', function () { if (root.getAttribute('data-paginated')) applyZoom(); });
+  // ---- 7. Clickable timestamps ------------------------------------------------------------------
+  // <a class="ts" href="#t=SECONDS" data-t="SECONDS">. Inside the app (an iframe) a click asks the
+  // parent page to seek its player: postMessage({type:'aq:seek', videoId, t}, location.origin).
+  // Opened on its own (a new tab, or a #t= link) the timestamp goes to the video on YouTube instead.
+  // In the PDF the links point straight at YouTube.
+  var videoId = root.getAttribute('data-video-id') || '';
+  function youtubeUrl(t) {
+    return 'https://www.youtube.com/watch?v=' + encodeURIComponent(videoId) + '&t=' + t + 's';
+  }
+  function inFrame() { try { return window.parent && window.parent !== window; } catch (e) { return true; } }
+  if (videoId) {
+    if (isPrint) {
+      Array.prototype.forEach.call(document.querySelectorAll('a.ts[data-t]'), function (a) {
+        a.setAttribute('href', youtubeUrl(parseInt(a.getAttribute('data-t'), 10) || 0));
+      });
+    } else {
+      document.addEventListener('click', function (ev) {
+        var a = ev.target && ev.target.closest ? ev.target.closest('a.ts[data-t]') : null;
+        if (!a || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;  // new-tab clicks: browser default
+        var t = parseInt(a.getAttribute('data-t'), 10) || 0;
+        ev.preventDefault();
+        if (inFrame()) {
+          try { window.parent.postMessage({ type: 'aq:seek', videoId: videoId, t: t }, location.origin); } catch (e) {}
+        } else {
+          window.open(youtubeUrl(t), '_blank', 'noopener');
+        }
+      });
+      var hashT = /^#t=(\d+)$/.exec(location.hash || '');
+      if (hashT && !inFrame()) location.replace(youtubeUrl(parseInt(hashT[1], 10)));
+    }
+  }
+
+  if (!isPrint) window.addEventListener('resize',function () { if (root.getAttribute('data-paginated')) applyZoom(); });
 
   // wait until every embedded font has loaded - measuring with fallback fonts would break pages wrongly
   var go = function () {

@@ -118,3 +118,35 @@ def fmt_num(value: float) -> str:
 def round1(value: object) -> float:
     """Round to one decimal (used for the Rough.js shape specs)."""
     return round(float(value), 1)
+
+
+# ----------------------------------------------------------------------------------------------
+# 4. Video timestamps
+# ----------------------------------------------------------------------------------------------
+_TIMESTAMP_RE = re.compile(r"^\s*(?:(\d+):)?(\d{1,2}):(\d{2})\s*$")
+
+
+def timestamp_seconds(value: object) -> int | None:
+    """Seconds for a "mm:ss" or "h:mm:ss" timestamp, or ``None`` when it is not one."""
+    match = _TIMESTAMP_RE.match(clean_text(value))
+    if not match:
+        return None
+    hours, minutes, seconds = (int(g) if g else 0 for g in match.groups())
+    if seconds >= 60 or (match.group(1) and minutes >= 60):
+        return None
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def timestamp_link(value: object) -> str:
+    """The clickable "◷ 06:39" marker, or "" when there is no timestamp.
+
+    The anchor carries the offset in seconds; notebook.js turns a click into a seek request for the
+    surrounding app (or opens the video on YouTube). Text that is not a timestamp stays a plain span.
+    """
+    text = clean_text(value)
+    if not text:
+        return ""
+    seconds = timestamp_seconds(text)
+    if seconds is None:
+        return '<span class="ts">◷ %s</span>' % escape_html(text)
+    return '<a class="ts" href="#t=%d" data-t="%d">◷ %s</a>' % (seconds, seconds, escape_html(text))

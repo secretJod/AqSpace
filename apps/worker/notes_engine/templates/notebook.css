@@ -62,6 +62,9 @@ body{ background:#cfc8b5; font-family:var(--f-body); color:var(--ink); -webkit-p
 .sec-head h2.m{ font-size:26px } .sec-head h2.s{ font-size:23px }
 .sec-head .sub{ font:italic 300 15.5px/1.2 'NB Kalam Light','NB Kalam',cursive; color:var(--ink-soft) }
 .sec-head .ts{ margin-left:auto; font:400 16px/1 'NB Caveat',cursive; color:#8d8372 }
+/* timestamps are links (seek the video) but look exactly like the printed marker */
+a.ts{ text-decoration:none; cursor:pointer }
+@media screen{ a.ts:hover, a.ts:focus-visible{ color:var(--ink); text-decoration:underline } }
 .sec-head svg.ul{ display:block; width:100%; height:8px; margin-top:0; flex-basis:100% }
 .cont-head{ display:flex; align-items:baseline; gap:10px; margin:0 0 8px; font:700 19px/1.2 'NB Kalam',cursive; flex-wrap:wrap }
 .cont-head em{ font:italic 300 16px 'NB Kalam Light','NB Kalam',cursive; color:var(--ink-soft) }

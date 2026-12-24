@@ -19,7 +19,7 @@ from __future__ import annotations
 from .blocks import render_blocks
 from .decorations import underline_svg
 from .diagrams import diagram_item
-from .text import as_dict, as_list, clean_text, escape_html, rich
+from .text import as_dict, as_list, clean_text, escape_html, rich, timestamp_link
 
 
 # ----------------------------------------------------------------------------------------------
@@ -38,7 +38,7 @@ def section_heading(num: int | str | None, title: str, subtitle: str, timestamp:
     """
     num_text = ("%s. " % escape_html(num)) if num not in (None, "") else ""
     sub = '<span class="sub">— %s</span>' % escape_html(subtitle) if subtitle else ""
-    ts = '<span class="ts">◷ %s</span>' % escape_html(timestamp) if timestamp else ""
+    ts = timestamp_link(timestamp)
     return '<div class="item sec-head" data-keep="1"><h2 class="%s">%s%s</h2>%s%s%s</div>' % (
         title_size_class(num_text + title),
         num_text,
@@ -77,12 +77,12 @@ def recall_item(recall: object) -> str:
 # 2. Units
 # ----------------------------------------------------------------------------------------------
 def section_unit(section: dict, index: int) -> str:
-    """One lecture section. ``index`` is its position (section numbers default to index + 2,
-    because the cover counts as section 1)."""
+    """One lecture section. ``index`` is its position (section numbers default to index + 1;
+    the cover is not numbered)."""
     section = as_dict(section)
     num = section.get("number")
     if not isinstance(num, (int, float)) or isinstance(num, bool):
-        num = clean_text(num) or (index + 2)
+        num = clean_text(num) or (index + 1)
     num = int(num) if isinstance(num, float) and num == int(num) else num  # 3.0 -> 3
     title = clean_text(section.get("title")) or "section %s" % num
     items = [
@@ -130,7 +130,7 @@ def contents_unit(notes: dict, max_on_cover: int) -> str:
     for i, section in enumerate(sections):
         section = as_dict(section)
         num = section.get("number")
-        num = clean_text(num) if num not in (None, "") else str(i + 2)
+        num = clean_text(num) if num not in (None, "") else str(i + 1)
         title = clean_text(section.get("title")) or "section %s" % num
         ts = clean_text(section.get("timestamp"))
         rows.append(
@@ -139,7 +139,7 @@ def contents_unit(notes: dict, max_on_cover: int) -> str:
                 escape_html(num),
                 escape_html(num),
                 escape_html(title),
-                ('<span class="ts">\u25f7 %s</span>' % escape_html(ts)) if ts else "",
+                timestamp_link(ts),
             )
         )
     head = section_heading(None, "contents", "%d sections, in lecture order" % len(sections), "", "contents")
