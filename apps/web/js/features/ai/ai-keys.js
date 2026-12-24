@@ -32,6 +32,7 @@
                                        409 ai_key_required (handleError) sends the user to Settings.
      forTask(task, opts?) -> Promise<{provider, headers}>   the provider and X-AQ-* key headers for a request
      handleError(json, retry)          -> true when json.code === "ai_key_required" (same prompt, retry() after save)
+     handleQuota(json, opts?)          -> true when json.code === "server_quota_exhausted" (wait + "add a Gemini key")
      mountKeyHint(container, task)     adds "Connect a key in Settings" to a screen when the task has no key
      takeIntent()                      -> {provider, task, run} the Settings page should open (once), or null
      connect(provider, opts?)          opens the setup card; opts: { opener, task, onSaved }  (Settings page)
@@ -715,6 +716,44 @@
     return box;
   }
 
+  /**
+   * A 429 {code: "server_quota_exhausted", task, retryAfterSec}: today's free uses on the server's key are
+   * gone. Shows when the next free use is ready and offers to add the user's own Gemini key, which removes
+   * the limit. Nothing is retried automatically: the allowance only refills with time.
+   * @param {object} json The 429 body.
+   * @param {{opener?: Element}} [opts]
+   * @returns {boolean} True when the reply was a quota error (and the dialog was shown when possible).
+   */
+  function handleQuota(json, opts) {
+    opts = opts || {};
+    if (!json || !AQ.quota || json.code !== AQ.quota.CODE) return false;
+    if (!AQ.dialog) return true;
+    var task = TASKS[json.task] ? json.task : null;
+    var d = AQ.dialog.open({ kind: "Free daily limit", title: "Today's free uses are gone", opener: opts.opener });
+    d.body.appendChild(el("p", "modal__text", AQ.quota.exhaustedText(json)));
+    d.body.appendChild(
+      el("p", "modal__text muted", "Notes that are already in the shared library stay free and open as usual.")
+    );
+    var row = el("div", "modal__row");
+    var go = el("button", "btn btn--white", "Add your own free Gemini key");
+    go.type = "button";
+    var later = el("button", "btn btn--ghost", "Not now");
+    later.type = "button";
+    row.appendChild(go);
+    row.appendChild(later);
+    d.body.appendChild(row);
+    go.addEventListener("click", function () {
+      intent = { provider: "gemini", task: task, run: null };
+      AQ.dialog.close();
+      location.hash = "#/settings";
+    });
+    later.addEventListener("click", function () {
+      AQ.dialog.close();
+    });
+    go.focus();
+    return true;
+  }
+
   // ===== 5. Public entry points =====
   function once(fn) {
     var ran = false;
@@ -757,6 +796,7 @@
   AQ.aiKeys = {
     requireKey: requireKey,
     handleError: handleError,
+    handleQuota: handleQuota,
     mountKeyHint: mountKeyHint,
     takeIntent: takeIntent,
     refresh: refresh,

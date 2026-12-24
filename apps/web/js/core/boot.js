@@ -48,6 +48,7 @@ window.AQ = window.AQ || {};
     //    between the app and the sign-in screen.
     "js/core/demo-cleanup.js",
     "js/core/util.js",
+    "js/core/quota.js",
     "js/core/store.js",
     "js/core/api.js",
     "js/features/profile/profile.js",

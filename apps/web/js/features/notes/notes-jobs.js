@@ -511,6 +511,12 @@
         }
         return readJsonRes(res).then(function (data) {
           if (entries[id] !== e) return;
+          // the free daily notes are used up: say when the next one is ready, never retry on our own
+          if (AQ.quota && AQ.quota.isExhausted(res.status, data)) {
+            fail(id, AQ.quota.exhaustedText(data));
+            if (AQ.aiKeys && AQ.aiKeys.handleQuota) AQ.aiKeys.handleQuota(data);
+            return;
+          }
           if (res.status === 429) {
             e.message = "Waiting for a free slot…";
             waiting.push(id);

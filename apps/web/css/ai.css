@@ -525,3 +525,33 @@
     color: #fbbf24;
   }
 }
+
+/* Settings: "Free daily usage" panel (settings-view.js quotaSection) */
+.ai-quota__list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ai-quota__row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  font-size: 14px;
+}
+.ai-quota__task {
+  font-weight: 600;
+  color: var(--text);
+}
+.ai-quota__left {
+  color: var(--text);
+}
+.ai-quota__hint {
+  font-size: 13px;
+  color: var(--muted);
+}

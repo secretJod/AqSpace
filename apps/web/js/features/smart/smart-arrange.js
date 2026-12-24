@@ -422,6 +422,11 @@
             paintViews(r);
             return;
           }
+          if (AQ.quota && AQ.quota.isExhausted(res.status, res.json)) {
+            fail(r, AQ.quota.exhaustedText(res.json));
+            if (AQ.aiKeys && AQ.aiKeys.handleQuota) AQ.aiKeys.handleQuota(res.json);
+            return;
+          }
           if (res.status === 409 && res.json && res.json.code === "ai_key_required") {
             fail(r, str(res.json.error, 240) || "Connect an AI key to use Smart arrange.");
             // point the user to Settings; once a key is saved the run starts again
