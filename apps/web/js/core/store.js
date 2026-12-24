@@ -616,6 +616,15 @@
     return 0;
   }
   /**
+   * Best known duration of a video in seconds: listed in any playlist, or reported by the player earlier.
+   * Lets a newly added video show its length straight away when it was seen before.
+   * @param {string} id Video id.
+   * @returns {number} 0 when unknown.
+   */
+  function knownDuration(id) {
+    return listedDur(id) || (watch[id] && Math.round(num(watch[id].dur))) || 0;
+  }
+  /**
    * Format seconds as a clock: "4:05" or "1:02:03".
    * @param {number} sec
    * @returns {string}
@@ -833,6 +842,7 @@
     watchLabel: watchLabel,
     watchSave: watchSave,
     learnDuration: learnDuration,
+    knownDuration: knownDuration,
     clock: clock,
     /** Tell every subscriber to re-render (after silent watchSave() calls). */
     notify: function () {

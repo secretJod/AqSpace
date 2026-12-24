@@ -19,6 +19,8 @@
     S = AQ.store,
     el = u.el;
 
+  var active = null; // {videoId(), seek(sec)} of the open player, null when closed
+
   // ===== 1. IFrame API loader (once; retried on the next open if it failed) =====
   var apiState = 0,
     apiWaiters = []; // 0 idle, 1 loading, 2 ready
@@ -115,7 +117,8 @@
       }
       if (dur > 0 && !c.learned) {
         c.learned = true;
-        S.learnDuration(c.id, dur);
+        // notify: the playlist behind the dialog shows the new length and recalculates its total now
+        S.learnDuration(c.id, dur, { notify: true });
       }
       if (state === 1) c.sawPlay = true;
       if (state === 0) {
@@ -225,6 +228,7 @@
         document.removeEventListener("keydown", early, true);
         if (modalEl) modalEl.removeEventListener("click", early, true);
         window.removeEventListener("pagehide", tick);
+        if (active === session) active = null;
         teardown();
         S.notify(); // progress changed: refresh cards / rows (before focus is restored)
       }
@@ -332,9 +336,42 @@
       (target || d.element).focus();
     }
 
+    var session = {
+      videoId: function () {
+        return queue[i].id;
+      },
+      seek: function (sec) {
+        var c = cur;
+        if (c && c.yt && typeof c.yt.seekTo === "function") {
+          try {
+            c.yt.seekTo(sec, true);
+            if (typeof c.yt.playVideo === "function") c.yt.playVideo();
+            return;
+          } catch {
+            /* fall through: reload the embed at that second */
+          }
+        }
+        teardown();
+        firstStart = sec;
+        render();
+      }
+    };
+    active = session;
     render();
     return d;
   }
 
-  AQ.player = { open: open };
+  /**
+   * Seeks the open player when it is showing `videoId`.
+   * @param {string} videoId
+   * @param {number} sec Seconds from the start.
+   * @returns {boolean} False when no player is open on that video (the caller opens one).
+   */
+  function seek(videoId, sec) {
+    if (!active || active.videoId() !== videoId) return false;
+    active.seek(Math.max(0, Math.floor(sec)));
+    return true;
+  }
+
+  AQ.player = { open: open, seek: seek };
 })();
