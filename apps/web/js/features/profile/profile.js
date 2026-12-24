@@ -1,5 +1,5 @@
 /* =====================================================================================================
-   profile.js - profile menu, Google sign-in screen and expired-session screen (AQ.profile)
+   profile.js - profile menu, Google sign-in, expired-session and waitlist screens (AQ.profile)
 
    What this file does:
      Replaces the top bar's avatar placeholder with a profile button and menu (name, email, Settings, Sign out),
@@ -88,9 +88,29 @@
     return s;
   }
 
-  /* ---------- full-page sign-in / expired screen ---------- */
-  function showScreen(expired) {
-    var kind = expired ? "expired" : "signin";
+  /* ---------- full-page sign-in / expired / waitlist screen ---------- */
+  var SCREENS = {
+    signin: { title: "Welcome to AQspace", desc: "Sign in to see your playlists, progress and notes." },
+    expired: { title: "Your session has ended", desc: "Sign in again to pick up right where you left off." },
+    // Sign-up is capped: a new Google account past the cap is refused (nothing is created or lost) and the
+    // server sends it back with ?waitlist=1. Existing accounts always get in.
+    waitlist: {
+      title: "AQspace is full for now",
+      desc: "We're letting in the first 100 students. Please check back soon."
+    }
+  };
+
+  /** The waitlist flag only matters for this one page view: drop ?waitlist=1 so a reload starts clean. */
+  function clearWaitlistParam() {
+    if (!/[?&]waitlist=/.test(location.search) || !history.replaceState) return;
+    history.replaceState(null, "", location.pathname + location.hash);
+  }
+
+  /**
+   * @param {"signin"|"expired"|"waitlist"} kind
+   */
+  function showScreen(kind) {
+    var copy = SCREENS[kind] || SCREENS.signin;
     if (screenEl && screenEl.dataset.kind === kind) return;
     if (screenEl) screenEl.remove();
     closeMenu(false);
@@ -121,23 +141,21 @@
     brand.appendChild(h("span", "authcard__name", "AQspace"));
     card.appendChild(brand);
 
-    var title = h("h1", "authcard__title", expired ? "Your session has ended" : "Welcome to AQspace");
+    var title = h("h1", "authcard__title", copy.title);
     title.id = "auth-title";
-    var desc = h(
-      "p",
-      "authcard__desc",
-      expired
-        ? "Sign in again to pick up right where you left off."
-        : "Sign in to see your playlists, progress and notes."
-    );
+    var desc = h("p", "authcard__desc", copy.desc);
     desc.id = "auth-desc";
     card.appendChild(title);
     card.appendChild(desc);
+    if (kind === "waitlist") {
+      card.classList.add("authcard--waitlist");
+      card.appendChild(h("p", "authcard__note", "Already a member? Sign in with the Google account you used before."));
+    }
 
     var btn = h("a", "gbtn");
     btn.href = loginHref();
     btn.appendChild(googleG());
-    btn.appendChild(h("span", "gbtn__text", "Sign in with Google"));
+    btn.appendChild(h("span", "gbtn__text", kind === "waitlist" ? "Try another account" : "Sign in with Google"));
     btn.addEventListener("click", function () {
       btn.href = loginHref();
     }); // keep `next` current
@@ -361,9 +379,11 @@
     ready.then(fetchStatus).then(function (st) {
       status = st || { authMode: "local", signedIn: false, user: null };
       buildProfile(status);
-      if (status.authMode === "google" && !status.signedIn)
-        showScreen(false); // first visit: sign-in screen, app stays hidden
-      else if (AQ.api && AQ.api.signedOut && AQ.api.signedOut()) showScreen(true);
+      var waitlisted = status.waitlist === true || /[?&]waitlist=1(&|$)/.test(location.search);
+      if (status.authMode === "google" && !status.signedIn) {
+        showScreen(waitlisted ? "waitlist" : "signin"); // app stays hidden
+        clearWaitlistParam();
+      } else if (AQ.api && AQ.api.signedOut && AQ.api.signedOut()) showScreen("expired");
       else reveal();
     });
   }
@@ -375,7 +395,7 @@
      * Before the status is known it does nothing: start() decides which screen to show instead.
      */
     authRequired: function () {
-      if (status) showScreen(true);
+      if (status) showScreen("expired");
     }
   };
   start();

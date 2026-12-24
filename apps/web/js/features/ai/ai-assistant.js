@@ -174,6 +174,7 @@
   function errorText(r) {
     if (!r) return "Could not reach the server. Check your connection and try again.";
     var j = r.json || {};
+    if (AQ.quota && AQ.quota.isExhausted(r.status, j)) return AQ.quota.exhaustedText(j);
     if (r.status === 409) return "Connect your AI key in Settings to ask questions.";
     if (r.status === 429) return "Too many questions right now. Wait a moment and try again.";
     if (r.status === 502) return "The notes service is offline right now. Try again in a little while.";
@@ -352,6 +353,7 @@
             } else {
               t.state = "error";
               t.error = errorText(r);
+              if (AQ.aiKeys && AQ.aiKeys.handleQuota) AQ.aiKeys.handleQuota(r.json);
               if (r.status === 409 && AQ.aiKeys && AQ.aiKeys.handleError) {
                 AQ.aiKeys.handleError(r.json, function () {
                   ask(t);
