@@ -1391,8 +1391,7 @@
       comp.textContent = m ? m.completion + "%" : "—";
       lec.textContent = m ? m.lecturesWatched + "/" + m.lecturesTotal : "—";
       eta.textContent = m && m.finish ? m.finish.label : "—";
-      if (m && m.finish)
-        eta.parentNode.title = m.finish.name + ": " + m.finish.text;
+      if (m && m.finish) eta.parentNode.title = m.finish.name + ": " + m.finish.text;
       list.textContent = "";
       var rows = courseRows();
       if (!rows.length) {

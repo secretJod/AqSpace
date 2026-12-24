@@ -15,6 +15,7 @@
      AQ.eta.LONG_DAYS                 -> 365 (from here on the estimate is "over a year")
      AQ.eta.describe(days, now?)      -> { days, date, short, long } | null
    ===================================================================================================== */
+/* global module */ // present only when Node loads this file for the tests
 (function (root) {
   "use strict";
   var DAY = 86400000;

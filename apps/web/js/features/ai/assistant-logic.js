@@ -20,6 +20,7 @@
      AQ.assistantLogic.parseMarkdown(md)                  -> [{type: "p"|"h", runs} | {type: "ul"|"ol", items: [runs]}
                                                               | {type: "code", lang, text}]
    ===================================================================================================== */
+/* global module */ // present only when Node loads this file for the tests
 (function (root) {
   "use strict";
 

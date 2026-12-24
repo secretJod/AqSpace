@@ -939,7 +939,12 @@
         pendingFocus = "[data-add-input]";
         // YouTube's oEmbed has no length; use one we already know, else the player fills it on first play
         var known = S.knownDuration ? S.knownDuration(id) : 0;
-        S.addVideo(p.id, { id: id, title: title, channel: meta ? meta.channel : "", duration: known ? S.clock(known) : "" });
+        S.addVideo(p.id, {
+          id: id,
+          title: title,
+          channel: meta ? meta.channel : "",
+          duration: known ? S.clock(known) : ""
+        });
         announce(addStatus.msg);
       });
     });

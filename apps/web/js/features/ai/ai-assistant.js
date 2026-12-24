@@ -71,7 +71,8 @@
       var has = (lists[i].videos || []).some(function (v) {
         return v.id === videoId;
       });
-      if (has) return "#/playlist/" + lists[i].id + "/notes/" + videoId + "?t=" + Math.max(0, Math.floor(+startSec || 0));
+      if (has)
+        return "#/playlist/" + lists[i].id + "/notes/" + videoId + "?t=" + Math.max(0, Math.floor(+startSec || 0));
     }
     return null;
   }
