@@ -392,6 +392,8 @@
     keys
       .then(function (t) {
         var body = { playlist: playlistBody(S.get(pid) || p) };
+        // a goal the user edited in the panel replaces the one the server would infer from the name
+        if (r.goal) body.goal = r.goal;
         if (t.provider) body.provider = t.provider;
         return AQ.api.request("POST", "/api/v1/smart", body, { timeout: 20000, headers: t.headers });
       })
@@ -772,6 +774,7 @@
     });
     return {
       goal: str(res.goal, 200) || (S.get(pid) ? S.get(pid).name : ""),
+      hasGoal: !!str(res.goal, 200), // older results carry no inferred goal: the edit box stays hidden
       summary: str(res.path_summary, 800),
       gaps: gaps,
       covered: covered,
@@ -1251,6 +1254,35 @@
     return first ? null : p;
   }
 
+  /** "Goal: [ ... ] Re-run": the goal the path was built for, editable; re-running sends it as `goal`. */
+  function goalForm(r, pid, uid, goal) {
+    var form = el("form", "smart-goal");
+    form.noValidate = true;
+    var lbl = el("label", "smart-goal__lbl", "Goal");
+    lbl.htmlFor = uid + "-goal";
+    var input = el("input", "smart-goal__input");
+    input.id = uid + "-goal";
+    input.type = "text";
+    input.maxLength = 120;
+    input.value = goal;
+    var go = el("button", "btn btn--ghost btn--sm", "Re-run");
+    go.type = "submit";
+    form.appendChild(lbl);
+    form.appendChild(input);
+    form.appendChild(go);
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var v = input.value.trim().slice(0, 120);
+      if (!v) {
+        input.focus();
+        return;
+      }
+      r.goal = v;
+      start(pid);
+    });
+    return form;
+  }
+
   function resultView(r, pid, uid, p, fresh) {
     var m = model(r, pid),
       ent = entrance(pid, r, !fresh);
@@ -1266,6 +1298,7 @@
     titles.appendChild(h2);
     head.appendChild(titles);
     card.appendChild(head);
+    if (m.hasGoal) card.appendChild(ent.rv(goalForm(r, pid, uid, m.goal), "goal"));
     if (m.summary) card.appendChild(ent.rv(el("p", "smart-summary", m.summary), "sum"));
     var figs = ent.rv(el("ul", "smart-figs"), "figs");
     function fig(n, label) {
