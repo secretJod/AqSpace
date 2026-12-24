@@ -9,6 +9,7 @@
      3. authenticate            (sets req.user; 401 code "auth_required" when signed out)
      4. /me
         retired routes          (410 moved_to_browser: playlists, progress, the notes list, saved keys)
+        /ai/quota               (the user's server-key allowance)
         /ai/ask                 (its own 2 MB JSON parser, so it comes before the shared one)
      5. express.json()          (shared body parser, config.bodyLimit)
      6. notes, smart, AI key test, migration, YouTube import
@@ -26,6 +27,7 @@ import { aiRoutes } from "./ai.js";
 import { assistantRoutes } from "./assistant.js";
 import { migrationRoutes } from "./migration.js";
 import { youtubeImportRoutes } from "./youtube-import.js";
+import { quotaRoutes } from "./quota.js";
 
 /**
  * Builds the /api/v1 router.
@@ -44,6 +46,7 @@ export function createApiRouter({
   ai,
   assistant,
   migration,
+  quota,
   config,
   authenticate,
   google,
@@ -63,16 +66,23 @@ export function createApiRouter({
       config.authMode,
       google ? google.currentUser : () => localUserId,
       migration.pending,
-      config.authMode === "google" ? config.google.clientId : null
+      config.authMode === "google" ? config.google.clientId : null,
+      google
+        ? {
+            waitlisted: google.waitlisted,
+            open: () => !config.google.maxUsers || repo.countExternalUsers() < config.google.maxUsers
+          }
+        : undefined
     )
   );
   api.use(authenticate);
   api.use(meRoutes(repo));
   api.use(retiredRoutes());
-  api.use(assistantRoutes(assistant, heavyLimiter));
+  api.use(quotaRoutes(quota));
+  api.use(assistantRoutes(assistant, heavyLimiter, quota));
   api.use(express.json({ limit: config.bodyLimit }));
-  api.use(notesRoutes(notes, heavyLimiter));
-  api.use(smartRoutes(smart, heavyLimiter));
+  api.use(notesRoutes(notes, heavyLimiter, quota));
+  api.use(smartRoutes(smart, heavyLimiter, quota));
   api.use(aiRoutes(ai, heavyLimiter));
   api.use(migrationRoutes(migration, heavyLimiter));
   api.use(youtubeImportRoutes(py, config, heavyLimiter));

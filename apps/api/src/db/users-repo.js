@@ -40,6 +40,10 @@ export function createUsersRepo(db) {
   /** The public profile {id, name, email, picture} returned by /me and /auth/status. */
   const profile = (u) => ({ id: u.id, name: u.name, email: u.email ?? null, picture: u.picture ?? null });
 
+  /** How many accounts came from an external sign-in (the built-in local user is not counted). */
+  const countExternalUsers = () =>
+    Number(db.prepare("SELECT COUNT(*) AS n FROM users WHERE external_id IS NOT NULL").get().n);
+
   // -------------------------------------------------------------------------
   // 2. Google sign-in
   // -------------------------------------------------------------------------
@@ -53,9 +57,11 @@ export function createUsersRepo(db) {
    * @param {string} name
    * @param {string | null} email
    * @param {string | null} [picture]  an https URL (already checked by the caller)
-   * @returns {number} the user id
+   * @param {number} [maxUsers]  sign-up cap: a NEW account is only created while fewer external accounts exist
+   *                             (0 = no cap). Checked inside the transaction, so two sign-ups cannot both pass.
+   * @returns {number | null} the user id, or null when this would be a new account and the cap is reached
    */
-  function upsertExternalUser(externalId, name, email, picture = null) {
+  function upsertExternalUser(externalId, name, email, picture = null, maxUsers = 0) {
     let claimed = null;
     const id = tx(db, () => {
       const existing = db.prepare("SELECT id FROM users WHERE external_id = ?").get(externalId);
@@ -68,6 +74,7 @@ export function createUsersRepo(db) {
         );
         return existing.id;
       }
+      if (maxUsers > 0 && countExternalUsers() >= maxUsers) return null;
       const first = !db.prepare("SELECT 1 FROM users WHERE external_id IS NOT NULL LIMIT 1").get();
       const uid = Number(
         db
@@ -133,5 +140,5 @@ export function createUsersRepo(db) {
     if (typeof token === "string") db.prepare("DELETE FROM sessions WHERE id = ?").run(sha(token));
   }
 
-  return { getUser, profile, upsertExternalUser, createSession, sessionUser, deleteSession };
+  return { getUser, profile, countExternalUsers, upsertExternalUser, createSession, sessionUser, deleteSession };
 }

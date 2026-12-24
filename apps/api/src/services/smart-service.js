@@ -23,6 +23,7 @@ import {
 } from "../utils/validate.js";
 import { scrubKeys } from "../utils/ai-key-headers.js";
 import { short, startFailedError } from "./job-helpers.js";
+import { FREE_METER as NO_METER } from "./server-quota-service.js";
 
 const PUBLIC_STATE = { queued: "queued", running: "running", done: "ready", error: "error" };
 const MIN_VIDEOS = 2,
@@ -108,9 +109,11 @@ export function createSmartService({ py, ai, config, onChange = null }) {
    * @param {unknown} body  {playlist: {title, videos}, provider?, model?}
    * @param {{apiKey: string|null}} keys  from the request headers
    * @returns {Promise<object>} the status of the new run (state "queued")
-   * @throws {HttpError} 400 bad input, 409 ai_key_required, 422 video count or worker refusal, 429 busy, 503 py_offline
+   * @param {{reserve: Function, refund: Function}} [meter]  the server-key allowance (services/server-quota-service.js)
+   * @throws {HttpError} 400 bad input, 409 ai_key_required, 422 video count or worker refusal,
+   *         429 busy or server_quota_exhausted, 503 py_offline
    */
-  async function start(body, keys) {
+  async function start(body, keys, meter = NO_METER) {
     if (!isObj(body)) throw bad("Send a JSON object {playlist, provider?, model?}.");
     const playlist = cleanPlaylist(body.playlist);
     const provider = providerId(body.provider, config.pySmartProvider);
@@ -121,10 +124,20 @@ export function createSmartService({ py, ai, config, onChange = null }) {
     const payload = { goal: playlist.title, videos: playlist.videos, provider };
     if (model) payload.model = model;
     if (keys.apiKey) payload.api_key = keys.apiKey;
-    const answer = await py.json("/api/smart", { method: "POST", timeout, body: payload });
+    // Only a run the worker really starts (202) spends the user's server-key allowance.
+    meter.reserve();
+    let answer;
+    try {
+      answer = await py.json("/api/smart", { method: "POST", timeout, body: payload });
+    } catch (e) {
+      meter.refund();
+      throw e;
+    }
+    const started = answer.status === 202 && isObj(answer.json) && JOB_ID_RE.test(String(answer.json.job_id || ""));
+    if (!started) meter.refund();
     if (answer.status === 429)
       throw new HttpError(429, "The analysis service is busy. Try again in a few seconds.", { retryAfter: 6 });
-    if (answer.status !== 202 || !isObj(answer.json) || !JOB_ID_RE.test(String(answer.json.job_id || ""))) {
+    if (!started) {
       const refused = startFailedError(answer, `The analysis service answered with status ${answer.status}.`);
       refused.message = short(scrubKeys(refused.message, keys));
       throw refused;

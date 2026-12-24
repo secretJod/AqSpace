@@ -13,6 +13,7 @@ import { HttpError, bad } from "../utils/http-errors.js";
 import { LIMITS, isObj, model as modelName, provider as providerId, text, videoId } from "../utils/validate.js";
 import { scrubKeys } from "../utils/ai-key-headers.js";
 import { short } from "./job-helpers.js";
+import { FREE_METER as NO_METER } from "./server-quota-service.js";
 
 /** Longest question accepted, in characters (after trimming). */
 export const MAX_QUESTION = 500;
@@ -69,7 +70,7 @@ export function createAssistantService({ py, ai }) {
    * @throws {HttpError} 400 bad input, 409 ai_key_required, 422 {kind} key or quota problem, 429 worker busy,
    *         502 py_offline or an unusable worker answer
    */
-  async function ask(body, keys) {
+  async function ask(body, keys, meter = NO_METER) {
     if (!isObj(body)) throw bad("Send a JSON object with a question.");
     const question = text(body.question);
     if (!question) throw bad("Type a question first.");
@@ -89,15 +90,22 @@ export function createAssistantService({ py, ai }) {
     if (model) payload.model = model;
     if (keys.apiKey) payload.api_key = keys.apiKey;
 
-    let answer;
+    // Each answered question spends one token of the server-key allowance; any failure gives it back.
+    meter.reserve();
     try {
-      answer = await py.json("/api/ask", { method: "POST", timeout: ASK_TIMEOUT_MS, body: payload });
+      let answer;
+      try {
+        answer = await py.json("/api/ask", { method: "POST", timeout: ASK_TIMEOUT_MS, body: payload });
+      } catch (e) {
+        // The contract for this route reports an unreachable worker as 502 (a bad gateway, not our outage).
+        if (e && e.code === "py_offline") throw new HttpError(502, e.message, { code: "py_offline" });
+        throw e;
+      }
+      return toPublic(answer, context, provider, keys);
     } catch (e) {
-      // The contract for this route reports an unreachable worker as 502 (a bad gateway, not our outage).
-      if (e && e.code === "py_offline") throw new HttpError(502, e.message, { code: "py_offline" });
+      meter.refund();
       throw e;
     }
-    return toPublic(answer, context, provider, keys);
   }
 
   /** Maps the worker's reply (snake_case) to the public shape, or throws the matching HttpError. */

@@ -17,21 +17,23 @@ const ASK_BODY_LIMIT = "2mb";
 /**
  * @param {object} assistant  the assistant service (services/assistant-service.js)
  * @param {import("express").RequestHandler} heavyLimiter  rate limit for calls that use a language model
+ * @param {object} quota  the server-key allowance (services/server-quota-service.js)
  * @returns {import("express").Router}
  */
-export function assistantRoutes(assistant, heavyLimiter) {
+export function assistantRoutes(assistant, heavyLimiter, quota) {
   const router = Router();
 
   /**
    * POST /ai/ask -> 200 {answer, found, citations: [{videoId, title, heading, startSec, url}], usedNotes, provider}.
    * With no notes in context: 200 with found false (no model call).
    * Errors: 400 bad input / insecure_transport, 409 ai_key_required, 413 too large, 422 {error, kind} key or quota
-   * problem, 429 busy, 502 py_offline.
+   * problem, 429 busy or server_quota_exhausted, 502 py_offline.
    */
   router.post("/ai/ask", heavyLimiter, express.json({ limit: ASK_BODY_LIMIT }), async (req, res) => {
     // Answers quote the user's private notes: never let a browser or proxy keep them.
     res.set("Cache-Control", "no-store");
-    res.json(await assistant.ask(req.body, readAiKeys(req)));
+    const keys = readAiKeys(req);
+    res.json(await assistant.ask(req.body, keys, quota.meter(req.user.id, "assistant", keys)));
   });
 
   return router;
