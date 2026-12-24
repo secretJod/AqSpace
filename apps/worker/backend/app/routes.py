@@ -275,7 +275,9 @@ def register_routes(app: Flask, state: State) -> None:
             if not isinstance(inline, list) or not all(isinstance(n, dict) for n in inline):
                 return bad("Send the notes as a list of {video_id, title, notes}.")
             if len(inline) > assistant.MAX_INLINE_NOTES:
-                return bad(f"Ask about at most {assistant.MAX_INLINE_NOTES} notes at a time.", 413)
+                return bad_code(
+                    "too_many_notes", f"Ask about at most {assistant.MAX_INLINE_NOTES} notes at a time.", 413
+                )
             for n in inline:
                 vid = n.get("video_id")
                 if vid not in (None, "") and not (isinstance(vid, str) and VIDEO_ID_RE.match(vid)):
