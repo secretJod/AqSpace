@@ -212,9 +212,20 @@
       var rate = playlistRate(c.id, sessions, 14);
       if (rate <= 0) return;
       var days = Math.ceil(c.left / rate);
-      if (!best || days < best.days)
-        best = { name: c.name, days: days, date: new Date(startOfDay(new Date()).getTime() + days * DAY) };
+      if (!best || days < best.days) best = { name: c.name, days: days };
     });
+    if (!best) return null;
+    // One description for the chip and its tooltip (eta.js), so the date and the day count always agree.
+    var d = safe(function () {
+      return AQ.eta.describe(best.days);
+    }, null) || {
+      date: new Date(startOfDay(new Date()).getTime() + best.days * DAY),
+      short: best.days + "d",
+      long: "in about " + best.days + " days at your current pace"
+    };
+    best.date = d.date;
+    best.label = d.short;
+    best.text = d.long;
     return best;
   }
   function nextMilestone(current) {

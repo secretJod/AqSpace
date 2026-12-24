@@ -671,7 +671,7 @@
           (m.bestWeekday ? " · BEST DAY " + m.bestWeekday.toUpperCase() : "")
       );
     if (m.milestone) out.push("NEXT MILESTONE " + m.milestone.name.toUpperCase() + " IN " + m.milestone.days + " DAYS");
-    if (m.finish) out.push("ETA " + m.finish.name.toUpperCase() + " · " + shortDate(m.finish.date).toUpperCase());
+    if (m.finish) out.push("ETA " + m.finish.name.toUpperCase() + " · " + m.finish.label.toUpperCase());
     return out;
   }
 
@@ -1390,9 +1390,9 @@
       var m = metrics();
       comp.textContent = m ? m.completion + "%" : "—";
       lec.textContent = m ? m.lecturesWatched + "/" + m.lecturesTotal : "—";
-      eta.textContent = m && m.finish ? shortDate(m.finish.date) : "—";
+      eta.textContent = m && m.finish ? m.finish.label : "—";
       if (m && m.finish)
-        eta.parentNode.title = m.finish.name + " in about " + m.finish.days + " days at your current pace";
+        eta.parentNode.title = m.finish.name + ": " + m.finish.text;
       list.textContent = "";
       var rows = courseRows();
       if (!rows.length) {
@@ -1917,10 +1917,10 @@
       ],
       [
         "ETA",
-        m.finish ? shortDate(m.finish.date) : "—",
+        m.finish ? m.finish.label : "—",
         m.finish ? Math.max(0.05, 1 - Math.min(1, m.finish.days / 60)) : 0,
         m.finish
-          ? m.finish.name + ": remaining minutes ÷ your 14-day pace on it (" + m.finish.days + " days)"
+          ? m.finish.name + ": " + m.finish.text + " (remaining minutes ÷ your 14-day pace on it)"
           : "no playlist is moving yet"
       ]
     ];

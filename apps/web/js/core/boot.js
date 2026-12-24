@@ -49,6 +49,7 @@ window.AQ = window.AQ || {};
     "js/core/demo-cleanup.js",
     "js/core/util.js",
     "js/core/quota.js",
+    "js/core/eta.js",
     "js/core/store.js",
     "js/core/api.js",
     "js/features/profile/profile.js",
