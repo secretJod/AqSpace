@@ -1,23 +1,29 @@
-# Production deployment (prod-mac)
+# Production deployment
 
-AQspace production runs on a dedicated Mac ("prod-mac") and deploys itself from GitHub.
+AQspace production runs on a self-hosted server and deploys itself from GitHub.
 
 ```
-dev Mac ──push──▶ preview/latest ──merge──▶ main ──▶ CI (GitHub cloud) ──pass──▶ Deploy (runner ON prod-mac)
-                                                                                  │
-   https://aqspace.<you>.workers.dev ◀── Cloudflare Worker ◀── quick tunnel ◀── 127.0.0.1:8200 (Colima)
+push ──▶ preview/latest ──merge──▶ main ──▶ CI (GitHub cloud) ──pass──▶ Deploy (self-hosted runner)
+
+visitor ──▶ https://aqspace.<you>.workers.dev  (Cloudflare Worker, the public address)
+              ──forwards──▶ zrok reserved share (fixed https name)
+                              ──▶ zrok agent on the server ──▶ API on the server's loopback
 ```
 
 - **Release = push to `main`.** `preview/latest` is the integration branch. Merging it into `main`
   deploys it. You can also redeploy any commit with Actions > Deploy > Run workflow.
-- **Deploy job** (`.github/workflows/deploy.yml`) runs on the self-hosted runner labelled
-  `prod-aqspace`. It writes the env files from the GitHub **production** environment secrets, then calls
-  prod-mac's release manager. The manager builds the images natively (arm64), tags them
-  `aqspace-*:<sha>`, starts them, waits for `/api/v1/health`, and **rolls back automatically** if the
-  new release is unhealthy.
-- **Overlay**: `deploy/docker-compose.prod.yml` moves all state to `/Users/deploy/prod/data/aqspace`,
-  adds restart policies and memory limits, turns off `/dev`, and allows writes only from the public
-  Worker origin.
+- **Deploy job** (`.github/workflows/deploy.yml`) runs on a self-hosted runner on the production
+  server. It writes the env files from the GitHub **production** environment secrets, then hands over
+  to the server's release manager. The manager builds the images, tags them `aqspace-*:<sha>`, starts
+  them, waits for `/api/v1/health`, and **rolls back automatically** if the new release is unhealthy.
+- **Public serving**: the Cloudflare Worker address is the one users open. It forwards every request
+  to a zrok reserved share, whose name never changes, and a zrok agent on the server passes the traffic
+  to the API on loopback. Nothing on the server is published to the network directly. zrok forwards
+  the visitor's `Host` header unchanged, so the API must list that name in `PUBLIC_HOSTS`, otherwise
+  its host guard answers 403.
+- **Overlay**: `deploy/docker-compose.prod.yml` moves all state to a data folder outside the
+  checkout, adds restart policies and memory limits, turns off `/dev`, allows writes only from the
+  public Worker origin, and passes `PUBLIC_HOSTS` to the API.
 
 ## Configuration (GitHub > Settings > Environments > production)
 
@@ -26,9 +32,10 @@ dev Mac ──push──▶ preview/latest ──merge──▶ main ──▶ C
 | secret | `GEMINI_API_KEY`, `GROQ_API_KEY` (+ optional `NVIDIA_API_KEY`, `XAI_API_KEY`, `HF_TOKEN`) | AI providers |
 | secret | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET` | needed when `AUTH_MODE=google` |
 | variable | `AUTH_MODE` | `google` (recommended for a public URL) or `local` |
-| variable | `PUBLIC_ORIGIN` | `https://aqspace.<subdomain>.workers.dev` |
+| variable | `PUBLIC_ORIGIN` | `https://aqspace.<subdomain>.workers.dev`, the page origin allowed to write |
+| variable | `PUBLIC_HOSTS` | comma-separated exact host names the edge forwards unchanged, e.g. `<name>.shares.zrok.io`; no wildcards. Empty when the edge rewrites `Host` to localhost |
 | variable | `PY_NOTES_PROVIDER` | `gemini` (default) |
-| variable | `NOTES_CACHE_REPO` | `karanDevSu/aqspace-notes-cache`, the shared notes cache; with `HF_TOKEN` it turns the cache on (worker only) |
+| variable | `NOTES_CACHE_REPO` | `<owner>/<dataset>` of the shared notes cache; with `HF_TOKEN` it turns the cache on (worker only) |
 
 The workflow also sets `APP_VERSION` (from `package.json`) and `GIT_COMMIT` (12-character commit) for
 both containers, so `/api/v1/health` shows which release is running. The worker keeps the Hugging Face
@@ -38,8 +45,8 @@ Google sign-in: add `<PUBLIC_ORIGIN>/api/v1/auth/google/callback` to the OAuth c
 
 ## Operating it
 
-Use `ssh deploy@prod-mac`, then `prodctl status`, `prodctl logs aqspace`, `prodctl rollback aqspace`, or `prodctl backup`.
-The full runbook lives on prod-mac in `~/prod/docs/` (owner: secret).
+Status, logs, rollbacks and backups are handled on the server by its release manager. Its runbook is
+kept with the server, not in this repository.
 
 ## Production settings and secrets
 
