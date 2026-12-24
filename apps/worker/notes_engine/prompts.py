@@ -40,7 +40,7 @@ HARD RULES
 8. TIMESTAMPS. The transcript has inline [mm:ss] / [h:mm:ss] markers. Set each section's `timestamp` to the marker where its topic starts ("mm:ss" or "h:mm:ss").
 9. Output ONE JSON object and nothing else (no prose, no ``` fences). Keep strings concise; do not exceed the requested number of sections."""
 SECTION_EXAMPLE: dict[str, Any] = {
-    "number": 2,
+    "number": 1,
     "title": "architecture, the 30,000ft map",
     "subtitle": "one process, one db",
     "timestamp": "04:12",
@@ -298,7 +298,7 @@ def outline_lines(outline: list[dict]) -> list[str]:
     for i, s in enumerate(outline):
         take = "; ".join(s.get("key_takeaways") or [])[:260]
         ts = f"[{s['timestamp']}] " if s.get("timestamp") else ""
-        lines.append(f"{i + 2}. {ts}{s.get('title')} - {s.get('subtitle') or ''} | {take}")
+        lines.append(f"{i + 1}. {ts}{s.get('title')} - {s.get('subtitle') or ''} | {take}")
     return lines
 
 
