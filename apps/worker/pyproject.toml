@@ -19,7 +19,9 @@ classifiers = [
 dependencies = [
     "requests>=2.31",
     "youtube-transcript-api>=1.0",
-    "yt-dlp",
+    # Pinned: YouTube changes often and old yt-dlp releases stop working. To upgrade, change this one
+    # version (newest at https://github.com/yt-dlp/yt-dlp/releases), reinstall and rebuild the image.
+    "yt-dlp[default]==2026.12.12",
     "pymupdf",
 ]
 
