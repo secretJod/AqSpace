@@ -101,15 +101,45 @@
   background: rgba(255, 255, 255, 0.08);
   font-size: 0.92em;
 }
+.aia-a code,
+.aia-a pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
 .aia-a pre {
   overflow-x: auto;
   padding: 10px 12px;
   border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(0, 0, 0, 0.45);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre;
+  -webkit-overflow-scrolling: touch;
 }
 .aia-a pre code {
   padding: 0;
   background: none;
+  font-size: inherit;
+}
+/* Fenced code with a language: a small label above the code */
+.aia-a pre.aia-code[data-lang]::before {
+  content: attr(data-lang);
+  display: block;
+  margin-bottom: 6px;
+  color: #a8a8a8;
+  font: 600 11px/1.2 var(--font-body, system-ui, sans-serif);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.aia-a pre.aia-code:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+/* "Searched the N most relevant ..." line under an answer */
+.aia-searched {
+  margin-top: 8px;
+  font-size: 12px;
+  font-style: italic;
 }
 .aia-a--loading {
   display: flex;
