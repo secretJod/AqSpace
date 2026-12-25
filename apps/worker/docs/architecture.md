@@ -76,7 +76,7 @@ maps their progress to 0-25 % (transcript), 25-85 % (notes) and 85-100 % (HTML a
 | `notes_engine/prompts.py` | All prompt texts and the Gemini JSON schemas; `PROMPT_VERSION`. |
 | `notes_engine/notes_schema.py` | `validate_notes()`: forgiving coercion into the Notes schema. |
 | `notes_engine/cache.py` | Optional disk cache (`LNA_CACHE_DIR`) with least-recently-used eviction. |
-| `notes_engine/smart_playlist.py` | Three-agent playlist analysis built on `llm._Client` and `ingest`. |
+| `notes_engine/smart_playlist.py` | Three-agent playlist analysis built on `llm._Client` and `ingest`: infers the goal from the videos, uses finished notes as topic evidence. |
 
 ### Resilience
 

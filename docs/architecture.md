@@ -80,7 +80,9 @@ and saves the result as a normal playlist. Nothing syncs back from YouTube later
 after 24 hours; the API then marks the record expired and the user can generate the notes again.
 
 **Smart arrange.** For a playlist of 2 to 20 videos, `POST /api/v1/playlists/:id/smart` starts a run in which a
-language model suggests the best order, finds missing topics and proposes videos for them. It is also an
+language model works out the learning goal from the videos themselves (transcripts and any finished notes; the
+playlist name is only a hint, and an explicit goal wins), suggests the best order, finds missing topics and
+proposes videos for them. It is also an
 asynchronous job (`POST /api/smart` and `GET /api/smart/<id>` on the worker). The API stores the result in
 `smart_runs`, keyed by a fingerprint of the goal and the video ids, so the same request is answered from the
 database. The contract is in [smart-playlist-contract.md](../apps/worker/docs/smart-playlist-contract.md).
