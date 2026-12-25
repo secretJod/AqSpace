@@ -54,6 +54,7 @@ js/
     boot.js           AQ.boot    finds the API, asks who is signed in, opens the database, then loads every other script
     demo-cleanup.js   one-time removal of old sample data from this browser's storage
     util.js           AQ.util    creates window.AQ; el(), icons, YouTube ids, durations, "3 days ago"
+    watch-time.js     AQ.watchTime  seconds actually played per video (seeking does not count), pure, tested
     store.js          AQ.store   playlists, videos and watch progress (AQ.db + subscribe)
     api.js            AQ.api     talks to apps/api: request(), AI key headers, notes files, health
   ui/                 widgets that are not tied to one feature
@@ -104,7 +105,11 @@ The account's data is also kept in one file, `aqspace-sync.json.gz`, in the hidd
 user's own Google Drive, so it comes back on another device or after clearing the browser. The browser talks to
 Google directly (`core/drive-client.js`, scope `drive.appdata`); the access token stays in memory and never
 reaches the AQspace server. `core/sync-merge.js` holds the merge rules (newest record wins, deletions are
-tombstones kept 90 days) as pure functions, tested with `npm test`. `core/drive-sync.js` decides when to sync and
+tombstones kept 90 days) as pure functions, tested with `npm test`. Besides the IndexedDB stores, the sync file
+carries the sticky board and goals: they still live in localStorage (`aq.sticky.v1`, `aq.goals.v1`), and
+drive-sync.js reads them with `AQ.sticky.syncRecords()` / `AQ.goals.syncRecords()` and writes merged changes back
+with `applySync(put, del)`. Both are matched by `id` and dated by `updated` (goals saved before that field existed
+use `created`). `core/drive-sync.js` decides when to sync and
 draws the "Restoring your data" card; `features/settings/sync-section.js` is the Settings section.
 
 ### Data flow
@@ -313,6 +318,13 @@ If the feature needs a new endpoint, that work happens in `apps/api` first; the 
   now, and only a lecture missing from every playlist shows "not in your playlists". The key prompt appears only when a
   question fails with `ai_key_required`, and the free-limit dialog only on `server_quota_exhausted`. Answers are parsed
   into plain data (paragraphs, lists, fenced and inline code, bold) and built with `textContent`; links stay text.
+  Inline code that is really one-line code (it starts with a language word such as `python`, or is longer than 60
+  characters and looks like a statement) is shown as a code block with that language label. Code blocks here and in
+  the notes view have `tabindex="0"`, so keyboard users can focus and scroll long lines.
+- **Watch progress** (`js/core/watch-time.js`): the player reports the position every second; only forward steps of
+  up to 15 seconds add to the watched time, so clicking a citation deep into a long lecture moves the resume position
+  without counting as watched. A video is finished at 95% watched. Progress records from before this have no
+  `watchedSec` and keep counting by position.
 - **Timestamps in notes**: the notes page (an iframe) posts `{type: "aq:seek", videoId, t}`. `split-view.js` accepts it
   only from our own origin and from a frame on the page, then seeks the open player or opens one at `t`. `?t=` in a
   notes address does the same.
@@ -332,16 +344,17 @@ If the feature needs a new endpoint, that work happens in `apps/api` first; the 
 
 ## Glossary
 
-| Name              | Meaning                                                                                       |
-| ----------------- | --------------------------------------------------------------------------------------------- |
-| `AQ`              | the one global object every file adds to                                                      |
-| `u`, `el`, `$`    | `AQ.util`, its element builder `el(tag, class, text)`, and `querySelector`                    |
-| `p`, `pid`        | a playlist object, a playlist id (a slug like `data-science`)                                 |
-| `v`, `vid`, `id`  | a video object, a YouTube video id (11 characters)                                            |
-| `opts`            | an options object                                                                             |
-| job               | one "Get notes" request (notes-jobs.js)                                                       |
-| watch info        | per-video playback progress `{ pos, dur, done }` in seconds (store.js)                        |
-| route             | the part of the address after `#`, e.g. `#/playlist/data-science`                             |
-| FLIP              | animation trick: measure First and Last positions, Invert with a transform, Play (split view) |
-| `?open=<id>`      | opens one dashboard card on load, e.g. `/?open=time#/dashboard`                               |
-| `?celebrate=<id>` | shows the achievement modal for a badge, for testing (e.g. `?celebrate=blaze`)                |
+| Name              | Meaning                                                                                         |
+| ----------------- | ----------------------------------------------------------------------------------------------- |
+| `AQ`              | the one global object every file adds to                                                        |
+| `u`, `el`, `$`    | `AQ.util`, its element builder `el(tag, class, text)`, and `querySelector`                      |
+| `p`, `pid`        | a playlist object, a playlist id (a slug like `data-science`)                                   |
+| `v`, `vid`, `id`  | a video object, a YouTube video id (11 characters)                                              |
+| `opts`            | an options object                                                                               |
+| job               | one "Get notes" request (notes-jobs.js)                                                         |
+| watch info        | per-video progress `{ pos, dur, done, watched }` in seconds (store.js): `pos` resumes playback, |
+|                   | `watched` is time actually played and drives progress bars, completion and goals                |
+| route             | the part of the address after `#`, e.g. `#/playlist/data-science`                               |
+| FLIP              | animation trick: measure First and Last positions, Invert with a transform, Play (split view)   |
+| `?open=<id>`      | opens one dashboard card on load, e.g. `/?open=time#/dashboard`                                 |
+| `?celebrate=<id>` | shows the achievement modal for a badge, for testing (e.g. `?celebrate=blaze`)                  |
