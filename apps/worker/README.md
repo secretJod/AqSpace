@@ -14,7 +14,8 @@ only caller. The same engine can also be used from the command line or as a Pyth
 ## What it does
 
 1. **Transcript** (`notes_engine/ingest.py`): captions from YouTube, else yt-dlp subtitles, else
-   speech-to-text (local faster-whisper, or Groq Whisper with a Groq key).
+   YouTube's plain timedtext caption endpoint (no yt-dlp), else speech-to-text (local
+   faster-whisper, or Groq Whisper with a Groq key). See "When YouTube blocks the server" below.
 2. **Notes** (`notes_engine/llm.py`): an AI provider writes the notes. Short lectures take one call;
    long ones use map-reduce (digest each slice, compose sections, write cover / glossary / recap).
    `notes_schema.validate_notes` turns whatever the model returns into valid Notes JSON.
@@ -24,6 +25,41 @@ only caller. The same engine can also be used from the command line or as a Pyth
 Each request runs as a background job (two at a time). Its files are written to
 `backend/output/<job_id>/` (`notes.json`, `notes.html`, `notes.pdf`) and deleted after 24 hours.
 [docs/architecture.md](docs/architecture.md) explains the pipeline and every module.
+
+### Notes HTML: section numbers and clickable timestamps
+
+Sections are numbered from 1 (the cover is not numbered); notes saved with the older numbering
+(2, 3, 4 ...) are shifted when they are rendered. Every section timestamp is a link:
+
+```html
+<html ... data-video-id="kqtD5dpn9C8">
+<a class="ts" href="#t=399" data-t="399">◷ 06:39</a>
+```
+
+A click inside the app (the notes page in an iframe) does not navigate; it sends the parent
+`window.parent.postMessage({type: "aq:seek", videoId: "<id>", t: <seconds>}, location.origin)`.
+Opened on its own (a new tab, or a URL ending in `#t=<seconds>`), it opens
+`https://www.youtube.com/watch?v=<id>&t=<seconds>s`. In the PDF the links point at YouTube directly
+and look the same as before.
+
+### When YouTube blocks the server
+
+YouTube sometimes answers a server with "Sign in to confirm you're not a bot". The worker then:
+
+1. tries every caption path, including the timedtext endpoint that does not use yt-dlp;
+2. uses an optional cookies file and PO token, if configured (below), for every YouTube request;
+3. if all of that fails, ends the job with a friendly message and `error_code: "youtube_blocked"`,
+   and logs the root cause of every stage (never cookies, tokens or the cookies file path).
+
+To fix it on a server:
+
+- **Upgrade yt-dlp.** It is pinned in `pyproject.toml` (`yt-dlp[default]==<version>`); change that one
+  version to the newest release, reinstall (`.venv/bin/pip install -e ".[web]"`) and rebuild the image.
+- **Cookies.** Sign in to YouTube in a private browser window with a **dedicated, throwaway account**
+  (never a personal one: YouTube can lock accounts used this way), export the cookies as a Netscape
+  `cookies.txt`, save it as `./.data/youtube/cookies.txt` and set `YTDLP_COOKIES_FILE` to that path.
+  `.data/` is git-ignored, so the file is never committed.
+- **PO token.** Follow yt-dlp's "PO Token Guide" and set `YTDLP_PO_TOKEN` (for example `web.gvs+...`).
 
 ## Run it
 
@@ -103,7 +139,8 @@ All routes return JSON errors as `{"error": "..."}`.
 |---|---|---|
 | GET | `/api/providers` | `{providers: [{id, label, default_model, key_hint, needs_key, server_key, online?}]}` (`server_key` is a boolean) |
 | POST | `/api/jobs` | `{url, provider, api_key?, model?, groq_key?}` -> `202 {job_id}` |
-| GET | `/api/jobs/<id>` | `{job_id, status: queued/running/done/error, stage, pct, message, pages, error?, meta?, links?, warning?, chunk?, chunks?}` |
+| GET | `/api/jobs/<id>` | `{job_id, status: queued/running/done/error, stage, pct, message, pages, error?, error_code?, meta?, links?, warning?, chunk?, chunks?}`; `error_code` is one of `youtube_blocked`, `no_captions`, `video_unavailable`, `age_restricted`, `live_stream`, `invalid_url`, `transcript_failed` when the transcript failed |
+| POST | `/api/ask` | `{question, provider, api_key?, model?, notes: [{video_id, title, notes}]}` -> `200 {answer, found, citations, used_notes}`; at most 20 notes, else `413 {error, code: "too_many_notes"}` |
 | GET | `/api/jobs/<id>/notes.json` | the structured notes ([docs/notes-schema.md](docs/notes-schema.md)) |
 | GET | `/api/jobs/<id>/notes.pdf` | the PDF (download) |
 | GET | `/api/jobs/<id>/notes.html` | the HTML preview |
@@ -134,6 +171,8 @@ Keys go in `backend/.env` (loaded at start; a key typed in a request wins for `/
 | `LNAI_WHISPER_MODEL` | `small` | faster-whisper model |
 | `LNAI_WHISPER_DIR` | `<repo>/.tools/whisper-models` | where the Whisper model is downloaded |
 | `LNAI_WORK_DIR` | `backend/output/_cache` | speech-to-text checkpoints |
+| `YTDLP_COOKIES_FILE` | | Netscape cookies file of a dedicated YouTube account, for servers YouTube blocks; keep it under `./.data/` (relative paths start at the repo root; use an absolute path in Docker) |
+| `YTDLP_PO_TOKEN` | | yt-dlp PO token (`client.context+token`, e.g. `web.gvs+...`) |
 | `FFMPEG_PATH` | `ffmpeg` on `PATH` | ffmpeg for splitting audio |
 | `LNAI_BROWSER` | first browser found | browser used to print the PDF |
 | `LNA_PORT` | `5055` | server port (always bound to 127.0.0.1) |

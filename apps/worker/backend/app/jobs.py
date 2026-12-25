@@ -302,7 +302,10 @@ def run_note_job(
                 redact(e, secrets),
                 redact(traceback.format_exc(), secrets),
             )
-        state.update(job, status="error", error=msg[:600])
+        # a short machine-readable reason (e.g. "youtube_blocked") lets the app show the right help
+        code = getattr(e, "code", None) if user_safe else None
+        error_code = code if isinstance(code, str) and code.isidentifier() and len(code) <= 40 else None
+        state.update(job, status="error", error=msg[:600], error_code=error_code)
     finally:
         if on_sections is not None:
             on_sections.close()

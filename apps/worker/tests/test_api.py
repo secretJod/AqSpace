@@ -491,3 +491,15 @@ def test_local_job_needs_no_key_and_reports_chunks(make_client):
     assert r2.status_code == 202 and r2.get_json()["job_id"] != job_id
     wait_done(client, r2.get_json()["job_id"])
     assert client.get("/api/jobs/" + "0" * 32).status_code == 404
+
+
+def test_ingest_error_code_reaches_the_job(make_client):
+    blocked = FakeIngestError("YouTube is blocking transcript requests from this server right now.")
+    blocked.code = "youtube_blocked"
+    client, _, _ = make_client(make_fakes(transcript_exc=blocked))
+    d = wait_done(client, post(client).get_json()["job_id"])
+    assert d["status"] == "error" and d["error_code"] == "youtube_blocked"
+
+    client, _, _ = make_client(make_fakes(transcript_exc=FakeIngestError("This video is private.")))
+    d = wait_done(client, post(client).get_json()["job_id"])
+    assert d["status"] == "error" and "error_code" not in d

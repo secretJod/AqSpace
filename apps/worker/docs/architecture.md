@@ -19,7 +19,7 @@ ingest.get_transcript()                         notes_engine/ingest.py
    |  0. parse_video_id()  (only real YouTube hosts: SSRF guard)    transcripts/youtube_urls.py
    |  1. disk cache hit? -> return it (30 days)                      cache.py
    |  2. title / channel / duration (oEmbed, then yt-dlp)
-   |  3. captions: youtube-transcript-api -> yt-dlp subtitles
+   |  3. captions: youtube-transcript-api -> yt-dlp subtitles -> timedtext endpoint (no yt-dlp)
    |     -> speech-to-text (local faster-whisper, or Groq Whisper with a Groq key)
    |  4. clean + de-duplicate + merge cues into 5-15 s segments      transcripts/cleaning.py
    v
@@ -60,8 +60,9 @@ maps their progress to 0-25 % (transcript), 25-85 % (notes) and 85-100 % (HTML a
 | --- | --- |
 | `notes_engine/__init__.py` | `generate()`: the whole flow in one call; lazy re-exports. |
 | `notes_engine/__main__.py` | Command line wrapper (`python -m notes_engine URL ...`). |
-| `notes_engine/ingest.py` | `get_transcript()` and the three fetch stages; re-exports the public `transcripts/` helpers. |
-| `notes_engine/transcripts/errors.py` | `IngestError`, `PlaylistError`, all user-facing ingest messages. |
+| `notes_engine/ingest.py` | `get_transcript()` and its fetch stages (captions API, yt-dlp, timedtext, speech-to-text); re-exports the public `transcripts/` helpers. |
+| `notes_engine/transcripts/errors.py` | `IngestError` (with a machine-readable `code`), `PlaylistError`, all user-facing ingest messages. |
+| `notes_engine/transcripts/youtube_auth.py` | Optional YouTube cookies file and PO token (`YTDLP_COOKIES_FILE`, `YTDLP_PO_TOKEN`) for yt-dlp and plain HTTP. |
 | `notes_engine/transcripts/youtube_urls.py` | `parse_video_id()`, `parse_playlist_id()`. |
 | `notes_engine/transcripts/cleaning.py` | Caption cleaning, de-duplication, merging; json3 / vtt parsers. |
 | `notes_engine/transcripts/chunking.py` | `chunk_transcript()`, `format_timestamp()`. |
@@ -99,7 +100,7 @@ Tests replace a few functions on the module where they are called. Those functio
 that calls them, must stay where they are, or the patches silently stop working:
 
 - `llm._sleep`, `llm._get_chunker`, `llm.local_online`, `llm._CTX_SEEN`, `llm.requests`
-- `ingest._get_metadata`, `ingest._oembed`, `ingest._fetch_via_api`, `ingest._fetch_via_ytdlp`,
+- `ingest._get_metadata`, `ingest._oembed`, `ingest._fetch_via_api`, `ingest._fetch_via_ytdlp`, `ingest._fetch_via_timedtext`,
   `ingest._fetch_via_whisper`, `ingest._split_audio`, `ingest._download_audio`, `ingest._find_ffmpeg`
 - `pdf._rough_js` (the wrappers in `notes_engine/pdf.py` look it up on every call)
 - `State.load_modules` / `load_ingest` / `load_smart` in the Flask app

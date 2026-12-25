@@ -11,12 +11,18 @@ Fallback chain for get_transcript():
     1. youtube-transcript-api (v1.x instance API): manual captions > auto captions,
        English first, then any language.
     2. yt-dlp subtitle extraction (json3 / vtt).
+    2b. YouTube's public timedtext endpoint (plain HTTP, no yt-dlp), for when yt-dlp is blocked.
     3. Speech-to-text when there are no captions: yt-dlp audio download, ffmpeg
        splits it into 10-minute segments, and each segment is transcribed by the
        local faster-whisper model (CPU int8, preferred, no key) or by Groq Whisper
        (only when a Groq key is supplied). Every finished segment is checkpointed
        to disk under the work dir (keyed by video id), so a restart of a 24 h job
        resumes at the first unfinished segment.
+
+When YouTube asks the server to "sign in to confirm you're not a bot", an optional cookies file
+(YTDLP_COOKIES_FILE) and PO token (YTDLP_PO_TOKEN) are used by every stage; see
+``transcripts/youtube_auth.py``. If every stage still fails, IngestError.code says why
+(``youtube_blocked``, ``no_captions``, ...) and the root cause of each stage is logged.
 
 Long videos (up to 24 h): caption downloads stream to disk with long read
 timeouts and retries; timestamps are h:mm:ss with any number of hours.
@@ -45,6 +51,7 @@ from __future__ import annotations
 
 import glob
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -57,9 +64,11 @@ from urllib.parse import urlparse
 import requests
 
 from . import cache as disk_cache
+from .transcripts import youtube_auth
 from .transcripts.chunking import chunk_transcript, format_timestamp
 from .transcripts.cleaning import build_segments, clean_text, dedupe_cues, merge_cues, parse_json3, parse_vtt
 from .transcripts.errors import (
+    FAILURE_CODES,
     FAILURE_MESSAGES,
     FAILURE_PRIORITY,
     MSG_CHANNEL,
@@ -71,6 +80,8 @@ from .transcripts.errors import (
 )
 from .transcripts.playlists import PLAYLIST_SLACK, get_playlist, plain_text
 from .transcripts.youtube_urls import VIDEO_ID_RE, canonical_url, parse_playlist_id, parse_video_id
+
+log = logging.getLogger("lna.ingest")
 
 TRANSCRIPT_CACHE_DAYS = 30  # a video's captions rarely change; auto-captions may improve, so not forever
 
@@ -151,10 +162,22 @@ def _progress(cb, stage: str, pct: int, msg: str) -> None:
         pass
 
 
+def _ytdlp_opts(**extra: Any) -> dict:
+    """yt-dlp options: the shared defaults, the optional cookies file / PO token, then ``extra``."""
+    return {**_YTDLP_COMMON, **youtube_auth.ytdlp_auth_opts(), **extra}
+
+
 class _TimeoutSession(requests.Session):
     """requests.Session with a default timeout (youtube-transcript-api sets none).
 
-    The read timeout is long because a 24 h transcript is a big response."""
+    The read timeout is long because a 24 h transcript is a big response. When a cookies file is
+    configured (YTDLP_COOKIES_FILE) its cookies are sent too, so the caption requests are signed in."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        jar = youtube_auth.load_cookie_jar()
+        if jar is not None:
+            self.cookies.update(jar)
 
     def request(self, method: str, url: str, **kwargs: Any) -> requests.Response:  # type: ignore[override]
         """Send the request with the long download timeout unless the caller set one."""
@@ -223,7 +246,7 @@ def _ytdlp_info(video_id: str, cache: dict | None = None) -> dict:
         import yt_dlp
     except ImportError:
         raise _Fail("other", "yt-dlp not installed") from None
-    opts = dict(_YTDLP_COMMON, skip_download=True)
+    opts = _ytdlp_opts(skip_download=True)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(canonical_url(video_id), download=False)
@@ -460,6 +483,74 @@ def _fetch_via_ytdlp(video_id: str, cache: dict) -> tuple[list[dict], str, str, 
 
 
 # --------------------------------------------------------------------------- #
+# 5a2. Stage 2b: YouTube's public timedtext endpoint (no yt-dlp)
+# --------------------------------------------------------------------------- #
+#
+# When yt-dlp is blocked (or broken by a YouTube change) the plain caption endpoint sometimes
+# still answers. It is tried after yt-dlp and before speech-to-text.
+
+TIMEDTEXT_URL = "https://www.youtube.com/api/timedtext"
+
+
+def _timedtext_tracks(session: requests.Session, video_id: str) -> list[dict]:
+    """The caption tracks YouTube lists for the video: [{lang, kind}] ("asr" = auto captions)."""
+    import xml.etree.ElementTree as ET
+
+    r = session.get(TIMEDTEXT_URL, params={"type": "list", "v": video_id}, timeout=_HTTP_TIMEOUT)
+    if r.status_code == 429:
+        raise _Fail("blocked", "timedtext HTTP 429")
+    if r.status_code != 200 or not r.text.strip():
+        return []
+    try:
+        root = ET.fromstring(r.text)
+    except ET.ParseError:
+        return []
+    return [
+        {"lang": t.get("lang_code") or "", "kind": t.get("kind") or ""}
+        for t in root.iter("track")
+        if t.get("lang_code")
+    ]
+
+
+def _fetch_via_timedtext(video_id: str) -> tuple[list[dict], str, str, float]:
+    """Return (segments, language_code, source, est_duration) from the timedtext endpoint."""
+    session = _TimeoutSession()
+    try:
+        tracks = _timedtext_tracks(session, video_id)
+    except requests.RequestException as e:
+        raise _Fail("other", f"timedtext network: {type(e).__name__}") from None
+    # manual before auto, English before other languages; with no list, still try English auto captions
+    tracks.sort(key=lambda t: (_lang_rank(t["lang"]), 1 if t["kind"] == "asr" else 0))
+    candidates = tracks[:3] or [{"lang": "en", "kind": "asr"}, {"lang": "en", "kind": ""}]
+    blocked = False
+    for track in candidates:
+        params = {"v": video_id, "lang": track["lang"], "fmt": "json3"}
+        if track["kind"]:
+            params["kind"] = track["kind"]
+        try:
+            r = session.get(TIMEDTEXT_URL, params=params, timeout=_DOWNLOAD_TIMEOUT)
+        except requests.RequestException as e:
+            raise _Fail("other", f"timedtext network: {type(e).__name__}") from None
+        if r.status_code == 429:
+            blocked = True
+            continue
+        if r.status_code != 200 or not r.text.strip():
+            continue  # an empty body means "no such track" (or a token is required)
+        try:
+            cues = _parse_json3(r.json())
+        except ValueError:
+            continue
+        segments = _build_segments(cues)
+        if segments:
+            source = "auto-captions" if track["kind"] == "asr" else "captions"
+            est = cues[-1][0] + cues[-1][1] if cues else 0.0
+            return segments, track["lang"], source, est
+    if blocked:
+        raise _Fail("blocked", "timedtext HTTP 429")
+    raise _Fail("nocaps", "timedtext returned no captions")
+
+
+# --------------------------------------------------------------------------- #
 # 5b. Stage 3: speech-to-text (local faster-whisper or Groq), chunked + checkpointed
 # --------------------------------------------------------------------------- #
 #
@@ -515,8 +606,7 @@ def _download_audio(video_id: str, out_dir: str, cache: dict) -> str:
     done = [f for f in glob.glob(os.path.join(out_dir, "audio.*")) if not f.endswith(_PARTIAL_SUFFIXES)]
     if done:  # finished in an earlier run
         return done[0]
-    opts = dict(
-        _YTDLP_COMMON,
+    opts = _ytdlp_opts(
         # low-bitrate audio: speech only, keeps 24 h near 0.5 GB
         format="bestaudio[abr<=64]/worstaudio[acodec!=none]/bestaudio/best",
         outtmpl=os.path.join(out_dir, "audio.%(ext)s"),
@@ -878,19 +968,23 @@ def get_transcript(
     stages = [
         ("api", 15, "Fetching captions from YouTube...", lambda: _fetch_via_api(video_id)),
         ("ytdlp", 30, "Trying another way to fetch captions...", lambda: _fetch_via_ytdlp(video_id, cache)),
+        ("timedtext", 35, "Trying YouTube's caption service directly...", lambda: _fetch_via_timedtext(video_id)),
     ]
-    for _name, pct, msg, fetch in stages:
+    stage_log: list[str] = []  # root causes for the server log, never shown to the user
+    for name, pct, msg, fetch in stages:
         _progress(progress, "transcript", pct, msg)
         try:
             result = fetch()
             break
         except _Fail as f:
             failures.append(f)
+            stage_log.append(f"{name}={f.kind}: {f.detail[:200]}")
             # Private/unavailable videos won't get better with another method.
             if f.kind in ("unavailable", "invalid", "live"):
                 break
         except Exception as e:  # defensive: never leak raw library errors
             failures.append(_Fail("other", f"{type(e).__name__}: {str(e)[:200]}"))
+            stage_log.append(f"{name}=crash: {type(e).__name__}")
 
     # Step 4: speech-to-text (local Whisper, or Groq with a key), only if the video itself is reachable
     whisper_fail: _Fail | None = None
@@ -906,7 +1000,18 @@ def get_transcript(
             whisper_fail = _Fail("other", f"{type(e).__name__}")
 
     if result is None:
-        raise IngestError(_final_message(failures, whisper_fail, transcriber is not None))
+        if whisper_fail is not None:
+            stage_log.append(f"whisper={whisper_fail.kind}: {whisper_fail.detail[:200]}")
+        code = _final_code(failures, whisper_fail)
+        # The root cause of every stage goes to the server log (no keys or cookies are ever in these details).
+        log.warning(
+            "transcript failed for %s (%s; credentials: %s): %s",
+            video_id,
+            code,
+            youtube_auth.describe(),
+            " | ".join(stage_log) or "no stage ran",
+        )
+        raise IngestError(_final_message(failures, whisper_fail, transcriber is not None), code=code)
 
     # Step 5: assemble, cache and return
     segments, language, source, est_end = result
@@ -929,10 +1034,27 @@ def get_transcript(
     return out
 
 
+def _best_kind(failures: list[_Fail]) -> str:
+    """The most important failure kind of the caption stages (see FAILURE_PRIORITY)."""
+    kinds = [f.kind for f in failures]
+    return max(kinds, key=lambda k: FAILURE_PRIORITY.get(k, 0)) if kinds else "other"
+
+
+def _final_code(failures: list[_Fail], whisper_fail: _Fail | None) -> str:
+    """The machine-readable code (FAILURE_CODES) that goes with ``_final_message``."""
+    best = _best_kind(failures)
+    if whisper_fail is not None and whisper_fail.kind == "blocked" and best in ("nocaps", "other", "blocked"):
+        return FAILURE_CODES["blocked"]
+    if whisper_fail is not None and best in ("nocaps", "other", "blocked"):
+        return FAILURE_CODES["nocaps"] if best == "nocaps" else FAILURE_CODES["other"]
+    return FAILURE_CODES.get(best, FAILURE_CODES["other"])
+
+
 def _final_message(failures: list[_Fail], whisper_fail: _Fail | None, had_key: bool) -> str:
     """Pick the single most helpful message when every stage failed."""
-    kinds = [f.kind for f in failures]
-    best = max(kinds, key=lambda k: FAILURE_PRIORITY.get(k, 0)) if kinds else "other"
+    best = _best_kind(failures)
+    if whisper_fail is not None and whisper_fail.kind == "blocked" and best in ("nocaps", "other", "blocked"):
+        return FAILURE_MESSAGES["blocked"]  # the audio download was blocked too: say so plainly
     if whisper_fail is not None and best in ("nocaps", "other", "blocked"):
         why = whisper_fail.detail or "unknown error"
         # whisper details are produced by this module (no secrets); trim for safety
