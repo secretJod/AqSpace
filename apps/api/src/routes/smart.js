@@ -1,6 +1,6 @@
 /* smart.js - /api/v1/smart : "smart arrange" runs (a language model orders a playlist's videos).
 
-   What:  POST /smart {playlist: {title, videos: [{videoId, title, durationSec?}]}, provider?, model?} + X-AQ-AI-Key
+   What:  POST /smart {playlist: {title, videos: [{videoId, title, durationSec?}]}, goal?, provider?, model?} + X-AQ-AI-Key
           GET  /smart/:jobId
    The playlist lives in the user's browser, so it comes with the request; nothing is stored here.
    How it fits: mounted in routes/index.js; the logic lives in services/smart-service.js.
@@ -23,7 +23,7 @@ export function smartRoutes(smart, heavyLimiter, quota) {
 
   /**
    * POST /smart - starts a run: 202 with its status (jobId to poll).
-   * Errors: 400 bad input / insecure_transport, 409 ai_key_required, 422 too few or too many videos,
+   * Errors: 400 bad input / invalid_goal / insecure_transport, 409 ai_key_required, 422 too few or too many videos,
    *         429 worker busy or server_quota_exhausted (no own key and the daily allowance is used), 503 py_offline.
    */
   router.post("/smart", heavyLimiter, async (req, res) => {

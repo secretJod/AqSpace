@@ -81,3 +81,31 @@ test("a job the worker lost is an 'interrupted' error; busy is 429", async () =>
     await done();
   }
 });
+
+test("an optional goal is trimmed, checked and sent; the worker's goal comes back unchanged", async () => {
+  const { py, t, done } = await setup();
+  try {
+    const key = { "x-aq-ai-key": FAKE_KEY };
+    const r = await t.post("/api/v1/smart", { playlist: playlist(), goal: "  Pass the algebra exam  " }, key);
+    assert.equal(r.status, 202);
+    assert.equal(py.state.smartBodies[0].goal, "Pass the algebra exam");
+    assert.equal((await t.post("/api/v1/smart", { playlist: playlist(), goal: "x".repeat(200) }, key)).status, 202);
+    for (const goal of ["x".repeat(201), 42, { a: 1 }]) {
+      const bad = await t.post("/api/v1/smart", { playlist: playlist(), goal }, key);
+      assert.equal(bad.status, 400);
+      assert.equal(bad.json.code, "invalid_goal");
+    }
+    assert.equal(py.state.smartBodies.length, 2);
+
+    Object.assign(py.state.smartJobs.get(r.json.jobId), {
+      status: "done",
+      goal: "Pass the algebra exam",
+      result: { order: [VID(1)], goal: "Pass the algebra exam" }
+    });
+    const ready = await t.get(`/api/v1/smart/${r.json.jobId}`);
+    assert.equal(ready.json.goal, "Pass the algebra exam");
+    assert.equal(ready.json.result.goal, "Pass the algebra exam");
+  } finally {
+    await done();
+  }
+});
