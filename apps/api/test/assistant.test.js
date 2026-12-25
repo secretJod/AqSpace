@@ -45,7 +45,16 @@ test("no notes: found false, no model call; validation; foreign citations are dr
     assert.equal(py.state.askBodies.length, 0);
     assert.equal((await t.post("/api/v1/ai/ask", { question: "", context: ctx(1) })).status, 400);
     assert.equal((await t.post("/api/v1/ai/ask", { question: "x".repeat(501), context: ctx(1) })).status, 400);
-    assert.equal((await t.post("/api/v1/ai/ask", { question: "q", context: ctx(51) })).status, 400);
+    const tooMany = await t.post("/api/v1/ai/ask", { question: "q", context: ctx(21) });
+    assert.equal(tooMany.status, 400);
+    assert.equal(tooMany.json.code, "too_many_notes");
+    const asked = py.state.askBodies.length;
+    assert.equal(
+      (await t.post("/api/v1/ai/ask", { question: "q", context: ctx(20) }, { "x-aq-ai-key": FAKE_KEY })).status,
+      200
+    );
+    assert.equal(py.state.askBodies.at(-1).notes.length, 20);
+    assert.equal(py.state.askBodies.length, asked + 1);
     py.state.askAnswer = () => [200, { answer: "a", found: true, citations: [{ video_id: VID(9), start_sec: 1 }] }];
     assert.deepEqual((await t.post("/api/v1/ai/ask", { question: "q", context: ctx(1) })).json.citations, []);
   } finally {

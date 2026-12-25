@@ -17,8 +17,8 @@ import { FREE_METER as NO_METER } from "./server-quota-service.js";
 
 /** Longest question accepted, in characters (after trimming). */
 export const MAX_QUESTION = 500;
-/** Most notes sent with one question: keeps the worker's prompt and the provider's token use bounded. */
-export const MAX_NOTES = 50;
+/** Most notes sent with one question: the worker accepts at most 20 inline notes, so the same limit applies here. */
+export const MAX_NOTES = 20;
 /** A model answer over many notes can take a while; this is far longer than the usual worker timeout. */
 const ASK_TIMEOUT_MS = 90_000;
 const MAX_ANSWER_CHARS = 20_000;
@@ -44,7 +44,8 @@ export function citationUrl(playlistId, videoId, startSec) {
 function cleanContext(context) {
   if (context == null) return [];
   if (!Array.isArray(context)) throw bad("context must be a list of notes.");
-  if (context.length > MAX_NOTES) throw bad(`Send at most ${MAX_NOTES} notes with one question.`);
+  if (context.length > MAX_NOTES)
+    throw new HttpError(400, `Send at most ${MAX_NOTES} notes with one question.`, { code: "too_many_notes" });
   return context.map((c) => {
     if (!isObj(c) || !isObj(c.notes)) throw bad("Each context entry needs {videoId, title, notes}.");
     const playlistId = typeof c.playlistId === "string" && PLAYLIST_ID_RE.test(c.playlistId) ? c.playlistId : null;
