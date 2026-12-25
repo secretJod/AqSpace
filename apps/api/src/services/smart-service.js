@@ -4,7 +4,8 @@
           request (it lives in the user's browser); the worker tracks the run; nothing is stored here.
    How it fits: routes/smart.js calls start() and status().
    Rules:
-     - 2 to 20 videos; an optional goal of at most 200 characters (else the playlist title is the goal);
+     - 2 to 20 videos; the playlist title goes as `name` (a hint); an optional typed goal (at most 120
+       characters, the worker's limit) goes as `goal`, else the worker infers one;
      - the provider comes from the request (default PY_SMART_PROVIDER); the key from the X-AQ-AI-Key header,
        else the worker's server key, else 409 ai_key_required;
      - worker job ids are lost when the worker restarts: a 404 becomes state "error" ("interrupted").
@@ -29,13 +30,14 @@ const PUBLIC_STATE = { queued: "queued", running: "running", done: "ready", erro
 const MIN_VIDEOS = 2,
   MAX_VIDEOS = 20;
 /** Longest learning goal the user may type; the worker puts it in every prompt. */
-export const MAX_GOAL = 200;
+export const MAX_GOAL = 120;
 const INTERRUPTED = "The analysis was interrupted - run it again";
 
-/** Identifies "this goal with exactly these videos" (order does not matter), as before. */
-const fingerprintOf = (goal, ids) =>
+/** Identifies "this title, typed goal and exactly these videos" (order does not matter). Without a typed goal
+    the hash is the same as for older runs, so their stored results still match. */
+const fingerprintOf = (title, ids, goal = "") =>
   createHash("sha256")
-    .update(JSON.stringify([goal, [...ids].sort()]))
+    .update(JSON.stringify(goal ? [title, [...ids].sort(), goal] : [title, [...ids].sort()]))
     .digest("hex");
 
 /**
@@ -111,7 +113,8 @@ export function createSmartService({ py, ai, config, onChange = null }) {
       model: short(job.model, 80),
       ...extra
     };
-    // The worker reports the goal it used (typed or inferred from the videos); pass it on unchanged.
+    // The worker reports the goal it used (typed or inferred from the videos); pass it on unchanged. The result
+    // itself (goal_source, playlist_name, stats, ...) is passed through as the worker sent it.
     if (typeof job.goal === "string") out.goal = job.goal;
     if (state === "ready") {
       if (!isObj(job.result)) return { ...out, state: "error", error: "The analysis finished without a result." };
@@ -140,8 +143,9 @@ export function createSmartService({ py, ai, config, onChange = null }) {
     const model = modelName(body.model) || (provider === config.pySmartProvider ? config.pySmartModel : "");
     await ai.requireKey(provider, keys.apiKey, "smart");
 
-    // Without a typed goal the playlist title stands in for it, as before.
-    const payload = { goal: goal || playlist.title, videos: playlist.videos, provider };
+    // The title is only a hint; the worker infers the goal unless the user typed one.
+    const payload = { name: playlist.title, videos: playlist.videos, provider };
+    if (goal) payload.goal = goal;
     if (model) payload.model = model;
     if (keys.apiKey) payload.api_key = keys.apiKey;
     // Only a run the worker really starts (202) spends the user's server-key allowance.
@@ -174,8 +178,9 @@ export function createSmartService({ py, ai, config, onChange = null }) {
     if (onChange) onChange("smart", {}, null, { job_id: job.job_id, status: "queued", stage: "", pct: 0 });
     return toPublic(job, {
       fingerprint: fingerprintOf(
-        goal || playlist.title,
-        playlist.videos.map((v) => v.id)
+        playlist.title,
+        playlist.videos.map((v) => v.id),
+        goal
       ),
       generatedAt: new Date().toISOString()
     });
