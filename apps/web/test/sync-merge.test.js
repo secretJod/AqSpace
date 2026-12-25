@@ -137,3 +137,61 @@ test("a document from another app is treated as empty", () => {
   assert.equal(r.remoteChanged, true);
   assert.equal(r.doc.playlists.length, 1);
 });
+
+function sticky(id, updated, title) {
+  const at = new Date(updated).toISOString();
+  return { id: id, title: title || id, text: "", color: "yellow", pinned: false, created: at, updated: at };
+}
+
+test("sticky notes travel in the sync document and the newer copy wins", () => {
+  const local = doc({ sticky: [sticky("n1", NOW - DAY, "local newer"), sticky("n2", NOW - 3 * DAY, "local older")] });
+  const remote = doc({ sticky: [sticky("n2", NOW - DAY, "remote newer"), sticky("n3", NOW - DAY, "only remote")] });
+  const r = merge(local, remote);
+  const titles = Object.fromEntries(r.doc.sticky.map((n) => [n.id, n.title]));
+  assert.deepEqual(titles, { n1: "local newer", n2: "remote newer", n3: "only remote" });
+  assert.deepEqual(r.put.sticky.map((n) => n.id).sort(), ["n2", "n3"]);
+  assert.equal(r.remoteChanged, true);
+});
+
+test("a sticky note deleted on another device is removed here, unless edited after", () => {
+  const local = doc({ sticky: [sticky("n1", NOW - 2 * DAY), sticky("n2", NOW - DAY)] });
+  const remote = doc({}, [
+    { store: "sticky", key: "n1", deletedAt: NOW - DAY },
+    { store: "sticky", key: "n2", deletedAt: NOW - 2 * DAY }
+  ]);
+  const r = merge(local, remote);
+  assert.deepEqual(r.del.sticky, ["n1"]);
+  assert.deepEqual(
+    r.doc.sticky.map((n) => n.id),
+    ["n2"]
+  );
+});
+
+test("goals merge by their last edit, and old goals without one use their creation time", () => {
+  const created = new Date(NOW - 5 * DAY).toISOString();
+  const oldGoal = { id: "g1", type: "checklist", title: "old", created: created, done: false, items: [] };
+  const edited = Object.assign({}, oldGoal, { title: "edited", updated: new Date(NOW - DAY).toISOString() });
+  const r = merge(doc({ goals: [oldGoal] }), doc({ goals: [edited] }));
+  assert.equal(r.doc.goals[0].title, "edited");
+  assert.equal(r.put.goals[0].title, "edited");
+
+  const gone = merge(doc({ goals: [oldGoal] }), doc({}, [{ store: "goals", key: "g1", deletedAt: NOW - DAY }]));
+  assert.deepEqual(gone.del.goals, ["g1"]);
+});
+
+test("a Drive document from before sticky notes and goals were synced keeps the local ones", () => {
+  const remote = doc({ playlists: [pl("p1", NOW - DAY)] });
+  delete remote.sticky;
+  delete remote.goals;
+  const r = merge(doc({ playlists: [pl("p1", NOW - DAY)], sticky: [sticky("n1", NOW)] }), remote);
+  assert.equal(r.doc.sticky.length, 1);
+  assert.equal(r.put.sticky, undefined);
+  assert.equal(r.remoteChanged, true);
+});
+
+test("deletions() ignores a store that was not read this time", () => {
+  assert.deepEqual(M.deletions({ sticky: ["n1"] }, { playlists: [] }, NOW), []);
+  assert.deepEqual(M.deletions({ sticky: ["n1"] }, { sticky: [] }, NOW), [
+    { store: "sticky", key: "n1", deletedAt: NOW }
+  ]);
+});

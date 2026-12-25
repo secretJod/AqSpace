@@ -2,8 +2,8 @@
    drive-sync.js - keep this account's data in the user's own Google Drive (AQ.driveSync)
 
    What this file does:
-     Playlists, watch progress, notes (a reference when the shared cache holds them), task settings and,
-     only when the user opts in, AI keys are kept in one file, aqspace-sync.json.gz, in the hidden
+     Playlists, watch progress, notes (a reference when the shared cache holds them), sticky notes, goals,
+     task settings and, only when the user opts in, AI keys are kept in one file, aqspace-sync.json.gz, in the hidden
      app-data folder of the user's Google Drive. Opening AQspace on another device, or after clearing the
      browser, brings everything back. The AQspace server never stores this data and never sees the token.
 
@@ -55,6 +55,8 @@ window.AQ = window.AQ || {};
   var ID_RE = /^[A-Za-z0-9_-]{11}$/;
   var HASH_RE = /^[a-f0-9]{64}$/;
   var DATA_STORES = ["playlists", "progress", "notes", "aiKeys", "settings"];
+  /* Synced records that live in localStorage, read and written through their own modules. */
+  var LOCAL_STORES = ["sticky", "goals"];
 
   var M = null; // AQ.syncMerge, read lazily so the file order in index.html stays simple
   var account = null; // the AQspace user id
@@ -67,6 +69,7 @@ window.AQ = window.AQ || {};
   var again = false; // a change arrived while syncing: sync once more afterwards
   var dirty = true; // true at start-up: changes from before a reload may not have reached Drive
   var selfWrites = 0; // writes made by this file, so its own change events are ignored
+  var localWrites = 0; // the same for sticky notes and goals, which are written synchronously
   var timer = null;
   var deletionTimer = null;
   var retryTimer = null;
@@ -176,6 +179,15 @@ window.AQ = window.AQ || {};
       return out;
     });
   }
+  /* The module behind a localStorage store (AQ.sticky, AQ.goals), or null when it is not loaded. */
+  function localModule(store) {
+    var mod = AQ[store];
+    return mod && typeof mod.syncRecords === "function" ? mod : null;
+  }
+  function localRecords(store) {
+    var mod = localModule(store);
+    return mod ? mod.syncRecords() : [];
+  }
   function syncedStores() {
     return state.includeKeys ? ["playlists", "progress", "notes", "aiKeys"] : ["playlists", "progress", "notes"];
   }
@@ -190,6 +202,14 @@ window.AQ = window.AQ || {};
       stores.forEach(function (s, i) {
         out[s] = lists[i].map(function (k) {
           return M.syncKey(s, k);
+        });
+      });
+      // A module that is not loaded yet (the restore before the app starts) is left out, so its
+      // records are not mistaken for deletions.
+      LOCAL_STORES.forEach(function (s) {
+        if (!localModule(s)) return;
+        out[s] = localRecords(s).map(function (r) {
+          return r.id;
         });
       });
       return out;
@@ -218,6 +238,9 @@ window.AQ = window.AQ || {};
       var data = { settings: rs[stores.length] };
       stores.forEach(function (s, i) {
         data[s] = rs[i];
+      });
+      LOCAL_STORES.forEach(function (s) {
+        data[s] = localRecords(s);
       });
       return M.buildDoc(data, state.tombstones, { account: account, now: Date.now() });
     });
@@ -253,7 +276,18 @@ window.AQ = window.AQ || {};
   function applyLocal(result) {
     var data = {};
     var changed = [];
+    LOCAL_STORES.forEach(function (store) {
+      var mod = localModule(store);
+      if (!mod || (!result.put[store] && !result.del[store])) return;
+      localWrites++;
+      try {
+        mod.applySync(result.put[store] || [], result.del[store] || []);
+      } finally {
+        localWrites--;
+      }
+    });
     Object.keys(result.put).forEach(function (store) {
+      if (LOCAL_STORES.indexOf(store) >= 0) return;
       data[store] = result.put[store]
         .map(function (r) {
           return clean(store, r);
@@ -261,7 +295,11 @@ window.AQ = window.AQ || {};
         .filter(Boolean);
       if (data[store].length) changed.push(store);
     });
-    var dels = Object.keys(result.del).map(function (store) {
+    var dels = Object.keys(result.del)
+      .filter(function (store) {
+        return LOCAL_STORES.indexOf(store) < 0;
+      })
+      .map(function (store) {
       changed.push(store);
       return own(AQ.db.del(store, result.del[store], true));
     });
@@ -470,6 +508,14 @@ window.AQ = window.AQ || {};
       return DATA_STORES.indexOf(s) >= 0;
     });
     if (!relevant) return;
+    changedHere();
+  }
+  /* A sticky note or goal changed in this tab (not by a sync). */
+  function onLocalChange() {
+    if (localWrites > 0 || !state || !state.enabled) return;
+    changedHere();
+  }
+  function changedHere() {
     clearTimeout(deletionTimer);
     deletionTimer = setTimeout(function () {
       noteDeletions().then(saveState, function () {});
@@ -630,6 +676,10 @@ window.AQ = window.AQ || {};
     if (started || !available() || !state) return;
     started = true;
     AQ.db.onChange(onDbChange);
+    LOCAL_STORES.forEach(function (store) {
+      var mod = localModule(store);
+      if (mod) mod.subscribe(onLocalChange);
+    });
     document.addEventListener("visibilitychange", function () {
       if (!state.enabled) return;
       if (document.visibilityState === "hidden") {

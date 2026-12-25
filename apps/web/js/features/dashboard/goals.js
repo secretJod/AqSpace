@@ -6,9 +6,10 @@
          add / edit form and a small confetti burst when a goal completes.
      Styles: css/goals.css (classes start with `gl-`).
 
-     Goals are kept in this browser only, in localStorage `aq.goals.v1` (a JSON array):
+     Goals are kept in localStorage `aq.goals.v1` (a JSON array) and copied to the user's Google Drive
+     when Drive sync is on (core/drive-sync.js, via syncRecords() / applySync()):
        Goal = { id, type: "playlist"|"minutes"|"notes"|"checklist", title, target (number),
-                deadline? ("YYYY-MM-DD"), created (ISO), done (bool), playlistId? (type playlist),
+                deadline? ("YYYY-MM-DD"), created (ISO), updated (ISO, last edit), done (bool), playlistId? (type playlist),
                 period? ("day"|"week", type minutes), items? ([{ text, done }], type checklist) }
      "minutes" and "notes" goals repeat every day / week, so their `done` is computed, never stored.
 
@@ -86,6 +87,7 @@ window.AQ = window.AQ || {};
         typeof raw.created === "string" && !isNaN(Date.parse(raw.created)) ? raw.created : new Date().toISOString(),
       done: !!raw.done
     };
+    g.updated = typeof raw.updated === "string" && !isNaN(Date.parse(raw.updated)) ? raw.updated : g.created;
     if (typeof raw.deadline === "string" && DAY_RE.test(raw.deadline)) g.deadline = raw.deadline;
     if (g.type === "playlist") g.playlistId = str(raw.playlistId, 48);
     if (g.type === "minutes") g.period = raw.period === "day" ? "day" : "week";
@@ -178,7 +180,9 @@ window.AQ = window.AQ || {};
   function update(id, patch) {
     var cur = get(id);
     if (!cur) return null;
-    var g = cleanGoal(Object.assign({}, cur, patch, { id: cur.id, created: cur.created }));
+    var g = cleanGoal(
+      Object.assign({}, cur, patch, { id: cur.id, created: cur.created, updated: new Date().toISOString() })
+    );
     if (!g) return null;
     goals[goals.indexOf(cur)] = g;
     save();
@@ -208,6 +212,7 @@ window.AQ = window.AQ || {};
     var g = get(id);
     if (!g) return false;
     g.done = !!done;
+    g.updated = new Date().toISOString();
     save();
     emit({ type: "update", id: id });
     return true;
@@ -226,6 +231,7 @@ window.AQ = window.AQ || {};
     g.done = g.items.every(function (it) {
       return it.done;
     });
+    g.updated = new Date().toISOString();
     save();
     emit({ type: "update", id: id });
     return true;
@@ -433,7 +439,43 @@ window.AQ = window.AQ || {};
     /* no window */
   }
 
+  /**
+   * Every stored goal, for Google Drive sync (drive-sync.js).
+   * @returns {Object[]} copies of the goals
+   */
+  function syncRecords() {
+    return goals.map(function (g) {
+      return JSON.parse(JSON.stringify(g));
+    });
+  }
+  /**
+   * Applies the result of a Drive sync merge: writes goals from Drive and removes deleted ones.
+   * @param {Object[]} put goals to add or replace (checked like any stored goal)
+   * @param {string[]} del ids to remove
+   * @returns {void}
+   */
+  function applySync(put, del) {
+    var gone = new Set(del || []);
+    var next = goals.filter(function (g) {
+      return !gone.has(g.id);
+    });
+    (put || []).forEach(function (raw) {
+      var g = raw && typeof raw.id === "string" && raw.id ? cleanGoal(raw) : null;
+      if (!g) return;
+      var i = next.findIndex(function (x) {
+        return x.id === g.id;
+      });
+      if (i >= 0) next[i] = g;
+      else next.push(g);
+    });
+    goals = next.slice(0, LIMITS.goals);
+    save();
+    emit({ type: "sync" });
+  }
+
   AQ.goals = {
+    syncRecords: syncRecords,
+    applySync: applySync,
     list: list,
     add: add,
     update: update,
