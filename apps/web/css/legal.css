@@ -1,30 +1,30 @@
 /* legal.css - styles for the public Privacy and Terms pages, and the small legal links under the app.
    Used by privacy.html, terms.html and index.html. */
+/* Same dark palette and fonts as the app (styles.css), so the pages feel like part of it. */
 :root {
-  --legal-bg: #fbfaf7;
-  --legal-ink: #1f2328;
-  --legal-muted: #5c6370;
-  --legal-line: #e4e1da;
-  --legal-link: #2457c5;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --legal-bg: #15171a;
-    --legal-ink: #e8e6e1;
-    --legal-muted: #a3a8b0;
-    --legal-line: #2b2f35;
-    --legal-link: #8fb0ff;
-  }
+  --legal-bg: #050505;
+  --legal-ink: #f4f4f4;
+  --legal-muted: #9a9a9a;
+  --legal-line: rgba(255, 255, 255, 0.11);
+  --legal-link: #ffffff;
 }
 body.legal {
   margin: 0;
   background: var(--legal-bg);
   color: var(--legal-ink);
   font:
-    16px/1.6 system-ui,
+    16px/1.6 "Inter",
+    system-ui,
     -apple-system,
     "Segoe UI",
+    Roboto,
+    Arial,
     sans-serif;
+}
+.legal h1,
+.legal h2 {
+  font-family: "Playfair Display", "Iowan Old Style", Georgia, "Times New Roman", serif;
+  font-weight: 500;
 }
 .legal main {
   max-width: 720px;
@@ -48,6 +48,17 @@ body.legal {
 }
 .legal a {
   color: var(--legal-link);
+  text-underline-offset: 3px;
+}
+.legal a:focus-visible,
+.legal-links a:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.legal table {
+  display: block;
+  overflow-x: auto;
 }
 .legal table {
   width: 100%;
@@ -68,9 +79,14 @@ body.legal {
   text-align: center;
   font-size: 0.8rem;
   padding: 8px 16px 16px;
-  opacity: 0.75;
+  color: var(--muted, #9a9a9a);
 }
 .legal-links a {
+  display: inline-block;
+  padding: 6px 8px; /* comfortable tap target on phones */
   color: inherit;
-  margin: 0 8px;
+  text-underline-offset: 3px;
+}
+.legal-links a:hover {
+  color: var(--text, #f4f4f4);
 }

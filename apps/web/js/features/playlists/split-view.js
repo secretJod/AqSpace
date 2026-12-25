@@ -520,14 +520,7 @@
     } catch {
       /* ignore */
     }
-    var p = S.get(st.pid);
-    var index = p
-      ? p.videos.findIndex(function (v) {
-          return v.id === r.vid;
-        })
-      : -1;
-    if (index < 0) return;
-    AQ.player.open({ queue: p.videos.slice(), index: index, start: r.t });
+    playAt(r.vid, r.t);
   }
 
   // ===== 6. public =====
@@ -655,6 +648,40 @@
       }
     }
     return root;
+  }
+
+  // A timestamp clicked inside the notes page (an iframe) posts {type: "aq:seek", videoId, t}. Only our own
+  // origin is trusted, and only from a frame on this page, so another site cannot drive the player.
+  window.addEventListener("message", function (e) {
+    if (e.origin !== location.origin) return;
+    var d = e.data;
+    if (!d || typeof d !== "object" || d.type !== "aq:seek") return;
+    var frames = document.querySelectorAll("iframe");
+    var fromFrame = Array.prototype.some.call(frames, function (f) {
+      return f.contentWindow === e.source;
+    });
+    if (!fromFrame || typeof d.videoId !== "string" || !AQ.util.ID_RE.test(d.videoId)) return;
+    var t = Number(d.t);
+    if (!isFinite(t) || t < 0 || t > 999999) return;
+    playAt(d.videoId, Math.floor(t));
+  });
+
+  // Seek the open player, or open one for the video at `t`: from the shown playlist when it has the video,
+  // else from the first playlist that does.
+  function playAt(vid, t) {
+    if (!AQ.player) return;
+    if (AQ.player.seek && AQ.player.seek(vid, t)) return;
+    var lists = cur && S.get(cur.pid) ? [S.get(cur.pid)] : [];
+    lists = lists.concat(S.all());
+    for (var i = 0; i < lists.length; i++) {
+      var index = lists[i].videos.findIndex(function (v) {
+        return v.id === vid;
+      });
+      if (index >= 0) {
+        AQ.player.open({ queue: lists[i].videos.slice(), index: index, start: t });
+        return;
+      }
+    }
   }
 
   window.addEventListener("hashchange", function () {

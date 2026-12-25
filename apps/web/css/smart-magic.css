@@ -167,3 +167,44 @@
     animation: none;
   }
 }
+
+/* Smart arrange: "Goal: [input] Re-run" under the result (smart-arrange.js goalForm) */
+.smart-goal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 12px 0 0;
+}
+.smart-goal__lbl {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.smart-goal__input {
+  flex: 1 1 220px;
+  min-width: 0;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.smart-goal__input:focus-visible {
+  outline: 2px solid var(--white);
+  outline-offset: 1px;
+  border-color: var(--white);
+}
+@media (max-width: 480px) {
+  .smart-goal__input {
+    flex-basis: 100%;
+    font-size: 16px; /* stops iOS zooming into the field */
+  }
+  .smart-goal .btn {
+    margin-left: auto;
+  }
+}

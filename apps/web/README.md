@@ -304,6 +304,25 @@ try it with reduced motion turned on.
 If the feature needs a new endpoint, that work happens in `apps/api` first; the UI only ever calls
 `AQ.api.request(...)`.
 
+## Behaviour worth knowing
+
+- **AI tab** (`js/features/ai/`): each question sends at most 20 notes (the worker's limit). With more, `assistant-logic.js`
+  picks the most relevant by matching the question's words against lecture titles, section headings and glossary terms,
+  and the answer says how many lectures were searched. Each note carries its `playlistId`, so the API returns citation
+  links (`#/playlist/<id>/notes/<videoId>?t=<sec>`); a citation without a link is linked to wherever the lecture lives
+  now, and only a lecture missing from every playlist shows "not in your playlists". The key prompt appears only when a
+  question fails with `ai_key_required`, and the free-limit dialog only on `server_quota_exhausted`. Answers are parsed
+  into plain data (paragraphs, lists, fenced and inline code, bold) and built with `textContent`; links stay text.
+- **Timestamps in notes**: the notes page (an iframe) posts `{type: "aq:seek", videoId, t}`. `split-view.js` accepts it
+  only from our own origin and from a frame on the page, then seeks the open player or opens one at `t`. `?t=` in a
+  notes address does the same.
+- **Video length**: a pasted video uses a length already known (another playlist, or the player earlier); otherwise it
+  shows "—" until the player reports it, and the playlist total updates at once.
+- **Course ETA** (`js/core/eta.js`): the chip and its tooltip come from one estimate; a year or more reads
+  "Over a year" instead of a date.
+- **Smart arrange goal**: when the result includes the inferred `goal`, the panel shows it in an editable box; "Re-run"
+  sends the edited text as `goal`. Older results without it hide the box.
+
 ## Where to start reading
 
 1. `index.html`: the page shell; then `js/core/boot.js` for the script list and start-up order.
