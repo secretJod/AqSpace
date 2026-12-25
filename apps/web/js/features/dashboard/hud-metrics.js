@@ -172,9 +172,9 @@
             var dur = AQ.util.parseDuration(v.duration) || 0;
             var w = S.watchInfo(v.id, dur);
             if (w && (w.updated || w.pos >= 1)) out.touched++;
-            // time-based completion: a finished video counts fully, a started one by its position
+            // time-based completion: a finished video counts fully, a started one by the time played
             out.totalSec += dur;
-            out.watchedSec += S.isWatched(v.id) ? dur : Math.min(dur, (w && w.pos) || 0);
+            out.watchedSec += S.isWatched(v.id) ? dur : Math.min(dur, (w && w.watched) || 0);
           });
         });
         return out;

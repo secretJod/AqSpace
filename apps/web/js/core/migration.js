@@ -124,13 +124,17 @@ window.AQ = window.AQ || {};
     if (typeof id !== "string" || !ID_RE.test(id)) return null;
     var pos = Number(r.positionSec != null ? r.positionSec : r.pos) || 0;
     var dur = Number(r.durationSec != null ? r.durationSec : r.dur) || 0;
-    return {
+    var out = {
       videoId: id,
       positionSec: Math.max(0, pos),
       durationSec: Math.max(0, dur),
       completed: !!(r.completed != null ? r.completed : r.done) && pos >= 1,
       updatedAt: ms(r.updatedAt != null ? r.updatedAt : r.updated) || Date.now()
     };
+    // seconds actually played; older records have none and count by position
+    var watched = r.watchedSec != null ? r.watchedSec : r.watched;
+    if (watched != null) out.watchedSec = Math.max(0, Number(watched) || 0);
+    return out;
   }
   /** A map {videoId: record} or a list of records -> progress records. */
   function progressList(raw) {

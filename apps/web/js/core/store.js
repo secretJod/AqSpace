@@ -497,14 +497,17 @@
     listeners.push(fn);
   }
 
-  /* ----- watch progress: the real playback position per video -----
-     In memory: { videoId: { pos, dur, done, updated } } (seconds; done = >= 95% or ended; updated in ms).
-     In IndexedDB: progress records { videoId, positionSec, durationSec, completed, updatedAt }.
+  /* ----- watch progress per video -----
+     In memory: { videoId: { pos, dur, done, watched?, updated } } (seconds; updated in ms). `pos` is where
+     playback stopped (for Resume); `watched` is the time actually played (core/watch-time.js), so seeking
+     ahead does not count as watching. done = 95% watched. Records from before `watched` existed have none
+     and keep counting by position.
+     In IndexedDB: progress records { videoId, positionSec, durationSec, completed, watchedSec?, updatedAt }.
      Memory is the source of truth and storage failures are swallowed, so playback never breaks because
      storage is full or blocked. Progress is time-based: watched seconds / total seconds. */
   var OLD_WATCH_KEY = "aq.watch.v1",
-    OLDER_WATCHED_KEY = "aq.watched.v1",
-    DONE_AT = 0.95;
+    OLDER_WATCHED_KEY = "aq.watched.v1";
+  var WT = AQ.watchTime;
   var watch = {};
 
   function num(x) {
@@ -520,6 +523,7 @@
       var pos = num(r.pos);
       // "done" without any real position is a legacy "opened once" record, not a finished video
       out[id] = { pos: pos, dur: num(r.dur), done: !!r.done && pos >= 1, updated: num(r.updated) || Date.now() };
+      if (r.watched != null) out[id].watched = num(r.watched);
     });
     return out;
   }
@@ -527,13 +531,21 @@
     var obj = {};
     rows.forEach(function (r) {
       if (r && typeof r.videoId === "string")
-        obj[r.videoId] = { pos: r.positionSec, dur: r.durationSec, done: r.completed, updated: r.updatedAt };
+        obj[r.videoId] = {
+          pos: r.positionSec,
+          dur: r.durationSec,
+          done: r.completed,
+          watched: r.watchedSec,
+          updated: r.updatedAt
+        };
     });
     return cleanWatch(obj);
   }
   function watchRecord(id, r) {
     r = r || watch[id];
-    return { videoId: id, positionSec: r.pos, durationSec: r.dur, completed: r.done, updatedAt: r.updated };
+    var rec = { videoId: id, positionSec: r.pos, durationSec: r.dur, completed: r.done, updatedAt: r.updated };
+    if (r.watched != null) rec.watchedSec = r.watched;
+    return rec;
   }
   function persistWatch(ids) {
     var recs = ids
@@ -640,8 +652,9 @@
    * Watch progress of one video.
    * @param {string} id Video id.
    * @param {number} [durHint] Duration in seconds to use when none was recorded; otherwise the listed duration is used.
-   * @returns {{pos: number, dur: number, done: boolean, pct: number, state: "new"|"partial"|"done", updated: number}}
-   *   `pct` is 0-100 and only reaches 100 when the video is finished.
+   * @returns {{pos: number, dur: number, done: boolean, watched: number, pct: number,
+   *   state: "new"|"partial"|"done", updated: number}} `pos` is the resume position, `watched` the seconds
+   *   actually played; `pct` is watched / duration (0-100) and only reaches 100 when the video is finished.
    */
   function watchInfo(id, durHint) {
     var r = watch[id],
@@ -649,9 +662,18 @@
       pos = r ? r.pos : 0,
       done = !!(r && r.done);
     if (dur && pos > dur) pos = dur;
-    var pct = done ? 100 : dur ? Math.min(99, Math.floor((100 * pos) / dur)) : 0;
-    var state = done ? "done" : pos >= 1 ? "partial" : "new";
-    return { pos: done ? dur || pos : pos, dur: dur, done: done, pct: pct, state: state, updated: r ? r.updated : 0 };
+    var watched = done ? dur || WT.watchedOf(r, dur) : WT.watchedOf(r, dur);
+    var pct = done ? 100 : dur ? Math.min(99, Math.floor((100 * watched) / dur)) : 0;
+    var state = done ? "done" : pos >= 1 || watched >= 1 ? "partial" : "new";
+    return {
+      pos: done ? dur || pos : pos,
+      dur: dur,
+      done: done,
+      watched: watched,
+      pct: pct,
+      state: state,
+      updated: r ? r.updated : 0
+    };
   }
   /**
    * Label for a video row's watch button: "Play", "Resume · 12:34" or "Replay".
@@ -666,7 +688,8 @@
     return { label: "Play", icon: "play", state: "new", resumeAt: 0 };
   }
   /**
-   * Save playback progress. A video counts as finished at 95% or when it ended; stopping part-way through a
+   * Save playback progress. Forward steps of normal playback add to the watched time; a seek only moves the
+   * resume position. A video counts as finished once 95% of it was watched; stopping part-way through a
    * replay makes it "partial" again. Saves silently (the player saves every few seconds, and re-rendering the
    * page each time would be wasteful); pass {notify: true} or call notify() to re-render.
    * @param {string} id Video id (validated; anything else is ignored).
@@ -676,19 +699,7 @@
    */
   function watchSave(id, patch, opts) {
     if (typeof id !== "string" || !ID_RE.test(id) || !patch) return null;
-    var r = watch[id] || (watch[id] = { pos: 0, dur: 0, done: false, updated: 0 });
-    if (patch.dur != null && num(patch.dur) > 0) r.dur = num(patch.dur);
-    if (patch.pos != null) r.pos = num(patch.pos);
-    var dur = r.dur || listedDur(id);
-    if (dur && r.pos > dur) r.pos = dur;
-    if (patch.ended || patch.done || (dur && r.pos >= DONE_AT * dur && r.pos > 0)) {
-      r.done = true;
-      if (patch.ended && dur) r.pos = dur;
-    } else if (r.done && patch.pos != null && r.pos >= 1 && dur && r.pos < DONE_AT * dur) {
-      // re-watching a finished video (Replay) and stopping part-way: it becomes "Resume" again
-      r.done = false;
-    }
-    r.updated = Date.now();
+    watch[id] = WT.advance(watch[id] || null, patch, listedDur(id), Date.now());
     persistWatch([id]);
     if (opts && opts.notify) emit();
     return watchInfo(id);
@@ -742,7 +753,7 @@
       if (i.done) done++;
       if (i.dur > 0) {
         t += i.dur;
-        w += i.done ? i.dur : Math.min(i.pos, i.dur);
+        w += i.watched;
       } else unknown++;
     });
     var pct;
