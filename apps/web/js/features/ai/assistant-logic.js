@@ -17,6 +17,7 @@
      AQ.assistantLogic.MAX_NOTES                          -> 20
      AQ.assistantLogic.pickRelevant(question, items, max) -> { picked, total }
      AQ.assistantLogic.parseInline(text)                  -> [{type: "text"|"strong"|"code", text}]
+     AQ.assistantLogic.inlineCodeBlock(text)              -> {lang, text} | null
      AQ.assistantLogic.parseMarkdown(md)                  -> [{type: "p"|"h", runs} | {type: "ul"|"ol", items: [runs]}
                                                               | {type: "code", lang, text}]
    ===================================================================================================== */
@@ -167,9 +168,83 @@
   // backticks before the language ("``python"), which is treated as a fence too.
   var FENCE_RE = /^\s*(`{3,}|~{3,}|``(?=[A-Za-z]))\s*([A-Za-z0-9_+#.-]*)\s*$/;
 
+  // Language words a model puts in front of one-line code ("`python x = 1`"), lower case.
+  var CODE_LANGS = [
+    "python",
+    "py",
+    "javascript",
+    "js",
+    "typescript",
+    "ts",
+    "java",
+    "c",
+    "cpp",
+    "c++",
+    "csharp",
+    "cs",
+    "go",
+    "rust",
+    "ruby",
+    "php",
+    "sql",
+    "bash",
+    "sh",
+    "shell",
+    "kotlin",
+    "swift",
+    "html",
+    "css",
+    "json",
+    "r"
+  ];
+  var LONG_CODE = 60; // longer inline code that reads like a statement is shown as a block
+
+  /**
+   * Whether an inline code span is really a code block squeezed onto one line, and if so its language and
+   * code. Two cases: it starts with a known language word followed by code ("python guess = 0 while ..."),
+   * or it is longer than LONG_CODE characters and looks like a statement (has = ; ( or {).
+   * @param {string} text The code span's text.
+   * @returns {{lang: string, text: string}|null} null when it should stay inline.
+   */
+  function inlineCodeBlock(text) {
+    var s = String(text || "").trim();
+    var m = /^([A-Za-z+#]+)\s+([A-Za-z_$#"'([{@.<\d][\s\S]*)$/.exec(s);
+    if (m && CODE_LANGS.indexOf(m[1].toLowerCase()) >= 0 && /[=(){}[\];:<>]/.test(m[2]))
+      return { lang: m[1].toLowerCase(), text: m[2] };
+    if (s.length > LONG_CODE && /\s/.test(s) && /[=;({]/.test(s)) return { lang: "", text: s };
+    return null;
+  }
+
+  /**
+   * Paragraph runs as blocks: one paragraph, or paragraphs around the code spans inlineCodeBlock() lifts
+   * out as code blocks.
+   * @param {Array<{type:string,text:string}>} runs
+   * @returns {Array<object>}
+   */
+  function paragraphBlocks(runs) {
+    var out = [],
+      cur = [];
+    function flush() {
+      var keep = cur.filter(function (r) {
+        return r.type !== "text" || r.text.trim();
+      });
+      if (keep.length) out.push({ type: "p", runs: cur });
+      cur = [];
+    }
+    runs.forEach(function (r) {
+      var block = r.type === "code" ? inlineCodeBlock(r.text) : null;
+      if (!block) return cur.push(r);
+      flush();
+      out.push({ type: "code", lang: block.lang, text: block.text });
+    });
+    flush();
+    return out;
+  }
+
   /**
    * Blocks of a short markdown answer. Supported: paragraphs, "# " headings, "- "/"* " and "1. " lists,
-   * fenced code blocks (an unclosed fence runs to the end), **bold** and `code`.
+   * fenced code blocks (an unclosed fence runs to the end), **bold** and `code`. Inline code that is
+   * really a one-line code block (see inlineCodeBlock) becomes a code block of its own.
    * @param {string} md
    * @returns {Array<object>}
    */
@@ -182,7 +257,7 @@
       list = null,
       code = null;
     function flushPara() {
-      if (para.length) blocks.push({ type: "p", runs: parseInline(para.join(" ")) });
+      if (para.length) blocks.push.apply(blocks, paragraphBlocks(parseInline(para.join(" "))));
       para = [];
     }
     for (var i = 0; i < lines.length; i++) {
@@ -228,7 +303,7 @@
     }
     flushPara();
     return blocks.map(function (b) {
-      return b.type === "code" ? { type: "code", lang: b.lang, text: b.lines.join("\n") } : b;
+      return b.type === "code" && b.lines ? { type: "code", lang: b.lang, text: b.lines.join("\n") } : b;
     });
   }
 
@@ -236,6 +311,7 @@
     MAX_NOTES: MAX_NOTES,
     pickRelevant: pickRelevant,
     parseInline: parseInline,
+    inlineCodeBlock: inlineCodeBlock,
     parseMarkdown: parseMarkdown
   };
   if (typeof module === "object" && module.exports) module.exports = api;
