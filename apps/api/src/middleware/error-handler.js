@@ -33,7 +33,9 @@ const PUBLIC_CODES = new Set([
   "cache_unavailable",
   "moved_to_browser",
   "migration_mismatch",
-  "server_quota_exhausted"
+  "server_quota_exhausted",
+  "invalid_goal",
+  "too_many_notes"
 ]);
 
 /**
