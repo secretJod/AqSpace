@@ -525,7 +525,7 @@ def register_routes(app: Flask, state: State) -> None:
     # ------------------------------------------------------------------------------------------
     @app.post("/api/smart")
     def create_smart() -> tuple[Response, int]:
-        """POST /api/smart {goal, videos:[{id,title,channel,duration_sec}], provider, model?, api_key?} -> 202 {job_id}.
+        """POST /api/smart {name?, goal?, videos:[{id,title,channel,duration_sec}], provider, model?, api_key?} -> 202.
 
         ``api_key`` is the signed-in user's own key, sent by aq-api; without it the server key is used.
         """
@@ -533,11 +533,17 @@ def register_routes(app: Flask, state: State) -> None:
         if not isinstance(data, dict):
             return bad("Send a JSON body with a goal, a list of videos and a provider.")
 
+        # ``name`` is the playlist name (a weak hint) and ``goal`` an optional explicit goal. Older callers send only
+        # ``goal`` holding the playlist name; it is then treated as the name and the goal is inferred.
         goal = data.get("goal")
         goal = " ".join(goal.split()) if isinstance(goal, str) else ""
-        if not goal:
-            return bad("The playlist needs a name (it is the learning goal).")
-        if len(goal) > 120:
+        name = data.get("name")
+        name = " ".join(name.split()) if isinstance(name, str) else None
+        if name is None:
+            name, goal = goal, ""
+        if not (goal or name):
+            return bad("The playlist needs a name or a learning goal.")
+        if len(goal) > 120 or len(name) > 120:
             return bad("The goal is too long (120 characters at most).")
 
         raw = data.get("videos")
@@ -625,6 +631,7 @@ def register_routes(app: Flask, state: State) -> None:
                 api_key,
                 model,
                 server_key("groq") or (api_key if provider == "groq" else None),
+                name,
             ),
         )
         thread.start()

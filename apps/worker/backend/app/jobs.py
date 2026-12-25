@@ -317,6 +317,32 @@ def run_note_job(
 # ----------------------------------------------------------------------------------------------
 # 4. Smart-playlist job
 # ----------------------------------------------------------------------------------------------
+def _finished_notes(state: State, video_id: str) -> dict | None:
+    """Finished notes for a video (default language): this worker's own result first, then the shared cache.
+
+    Smart arrange uses their headings as topic evidence. Any failure means "no notes"; it never fails the job."""
+    from notes_engine.notes_cache import cache_key, decode_envelope, is_complete
+
+    try:
+        key = cache_key(video_id, None)
+        found = state.finished_notes_for(key)
+        if found is not None:
+            return found[1]
+        cache = state.notes_cache
+        if cache is None or not cache.enabled or not cache.lookup(key):
+            return None
+        download = cache.open(key)
+        if download is None:
+            return None
+        try:
+            notes = decode_envelope(download.read_all(), expect_key=key)["notes"]
+        finally:
+            download.close()
+        return notes if is_complete(notes) else None
+    except Exception:  # noqa: BLE001 - notes are optional evidence
+        return None
+
+
 def run_smart_job(
     state: State,
     job_id: str,
@@ -326,6 +352,7 @@ def run_smart_job(
     api_key: str,
     model: str | None,
     groq_key: str | None = None,
+    name: str | None = None,
 ) -> None:
     """Run a smart-playlist analysis; runs in a background thread started by ``POST /api/smart``.
 
@@ -335,12 +362,13 @@ def run_smart_job(
     Args:
         state: the shared app state.
         job_id: id of a job already registered in ``state.smart_jobs``.
-        goal: the learning goal (the playlist name).
+        goal: the learner's explicit goal, or "" to infer it from the videos.
         videos: validated ``{id, title, channel, duration_sec}`` dicts.
         provider: provider id; ``api_key`` is its server-side key.
         api_key: provider key from the server environment.
         model: model name, or None for the provider default.
         groq_key: key for Groq Whisper speech-to-text on videos without captions.
+        name: the playlist name, a weak hint for the inferred goal.
     """
     job = state.smart_jobs[job_id]
     secrets = [api_key, groq_key]
@@ -367,12 +395,19 @@ def run_smart_job(
         # Same transcript path as a notes job: Whisper fallback key and the shared speech-to-text
         # cache. They are keyword-only and passed only when ``analyze`` accepts them, because tests
         # substitute simpler fakes for the smart_playlist module.
-        extra = {"groq_key": groq_key, "work_dir": str(state.output_dir / "_cache")}
+        extra = {
+            "groq_key": groq_key,
+            "work_dir": str(state.output_dir / "_cache"),
+            "name": name,
+            "notes_for": lambda video_id: _finished_notes(state, video_id),
+        }
         try:
             accepted = inspect.signature(smart.analyze).parameters
             extra = {k: v for k, v in extra.items() if k in accepted}
         except (TypeError, ValueError):
             extra = {}
+        if "name" not in extra:  # an analyze without `name` takes the goal or the name as its goal
+            goal = goal or name or ""
         out = smart.analyze(goal, videos, provider, api_key, model, progress=progress, **extra)
         state.update(
             job,

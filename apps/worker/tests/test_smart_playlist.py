@@ -64,6 +64,8 @@ def validate_result(res, video_ids, known_playlist=None):
     ids = list(video_ids)
     assert set(res) == {
         "goal",
+        "goal_source",
+        "playlist_name",
         "path_summary",
         "order",
         "unplaced",
@@ -75,6 +77,7 @@ def validate_result(res, video_ids, known_playlist=None):
         "stats",
     }
     assert isinstance(res["goal"], str) and isinstance(res["path_summary"], str)
+    assert res["goal_source"] in ("request", "inferred", "name") and isinstance(res["playlist_name"], str)
     placed = [r["video_id"] for r in res["order"]] + [r["video_id"] for r in res["unplaced"]]
     assert sorted(placed) == sorted(ids), "every video exactly once in order or unplaced"
     for r in res["order"] + res["unplaced"] + res["off_goal"]:
@@ -106,6 +109,8 @@ def validate_result(res, video_ids, known_playlist=None):
         "areas_downgraded_to_missing",
         "suggestions",
         "candidates_found",
+        "videos_without_transcript",
+        "videos_with_notes",
     }
     assert st["topics_grounded"] <= st["topics_claimed"]
     assert st["suggestions"] == len(res["suggestions"]) and st["candidates_found"] == n_cands
@@ -426,7 +431,7 @@ def test_profiler_halves_the_batch_when_truncated():
 
     c = C()
     vids = [{"id": i, "title": "T", "channel": "", "duration_sec": 0, "excerpt": "x"} for i in IDS]
-    got = sp._ask_profiles(c, "g", vids)
+    got = sp._ask_profiles(c, vids)
     assert [p["video_id"] for p in got] == IDS and c.sizes == [4, 2, 1, 1, 2, 1, 1]
 
 
@@ -505,6 +510,50 @@ def test_smart_full_flow(smart_client):
         mod.calls[0]["api_key"] == SECRET and mod.calls[0]["model"] == "gemini-x" and len(mod.calls[0]["videos"]) == 4
     )
     assert SECRET not in json.dumps(data)
+
+
+def test_smart_passes_name_and_explicit_goal(smart_client):
+    """`name` is the playlist name (a hint) and `goal` an optional explicit goal; both reach analyze."""
+    mod = fake_smart_module()
+    seen = []
+
+    def analyze(goal, videos, provider, api_key, model=None, progress=None, *, name=None, notes_for=None):
+        seen.append((goal, name, callable(notes_for)))
+        return {"result": {"goal": goal}, "usage": {"calls": 1}}
+
+    mod.analyze = analyze
+    client, _, _ = smart_client(mod)
+    for payload in (body(name=" QA  Test ", goal=""), body(name="QA Test", goal="Learn Python"), body(goal="Old")):
+        r = client.post("/api/smart", json=payload)
+        assert r.status_code == 202
+        wait_smart(client, r.get_json()["job_id"])
+    assert seen == [("", "QA Test", True), ("Learn Python", "QA Test", True), ("", "Old", True)]
+    assert client.post("/api/smart", json=body(name="", goal="")).status_code == 400
+
+
+def test_finished_notes_lookup_prefers_local_and_never_raises(tmp_path):
+    from app import jobs
+    from notes_engine.notes_cache import build_envelope, cache_key, encode_envelope
+
+    notes = {"sections": [{"title": "Loops"}], "glossary": []}
+
+    class Cache:
+        enabled = True
+
+        def lookup(self, key):
+            return True
+
+        def open(self, key):
+            data = encode_envelope(build_envelope(notes, "a" * 11, None))
+            return types.SimpleNamespace(read_all=lambda: data, close=lambda: None)
+
+    state = types.SimpleNamespace(finished_notes_for=lambda key: None, notes_cache=Cache())
+    assert jobs._finished_notes(state, "a" * 11) == notes
+    state.finished_notes_for = lambda key: ({}, {"local": key == cache_key("a" * 11, None)})
+    assert jobs._finished_notes(state, "a" * 11) == {"local": True}
+    state.finished_notes_for = lambda key: 1 / 0
+    assert jobs._finished_notes(state, "a" * 11) is None
+    assert jobs._finished_notes(state, "not-an-id") is None
 
 
 def test_smart_status_reports_running_and_default_model(smart_client):
