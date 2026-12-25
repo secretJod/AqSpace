@@ -121,7 +121,7 @@ notes_engine/              the engine package (pip-installable)
   llm.py                   transcript -> notes via an AI provider (helpers in ai/)
   prompts.py               prompt texts and JSON schemas sent to the model
   notes_schema.py          validate / repair the model's JSON
-  smart_playlist.py        playlist analysis (profile, order, gaps)
+  smart_playlist.py        playlist analysis (goal, profile, order, gaps)
   cache.py                 optional disk cache
   pdf.py                   render_html / render_pdf (code in render/)
   render/                  the notebook renderer
