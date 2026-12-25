@@ -4,7 +4,8 @@
           request (it lives in the user's browser); the worker tracks the run; nothing is stored here.
    How it fits: routes/smart.js calls start() and status().
    Rules:
-     - 2 to 20 videos;
+     - 2 to 20 videos; the playlist title goes as `name` (a hint); an optional typed goal (at most 120
+       characters, the worker's limit) goes as `goal`, else the worker infers one;
      - the provider comes from the request (default PY_SMART_PROVIDER); the key from the X-AQ-AI-Key header,
        else the worker's server key, else 409 ai_key_required;
      - worker job ids are lost when the worker restarts: a 404 becomes state "error" ("interrupted").
@@ -28,12 +29,15 @@ import { FREE_METER as NO_METER } from "./server-quota-service.js";
 const PUBLIC_STATE = { queued: "queued", running: "running", done: "ready", error: "error" };
 const MIN_VIDEOS = 2,
   MAX_VIDEOS = 20;
+/** Longest learning goal the user may type; the worker puts it in every prompt. */
+export const MAX_GOAL = 120;
 const INTERRUPTED = "The analysis was interrupted - run it again";
 
-/** Identifies "this goal with exactly these videos" (order does not matter), as before. */
-const fingerprintOf = (goal, ids) =>
+/** Identifies "this title, typed goal and exactly these videos" (order does not matter). Without a typed goal
+    the hash is the same as for older runs, so their stored results still match. */
+const fingerprintOf = (title, ids, goal = "") =>
   createHash("sha256")
-    .update(JSON.stringify([goal, [...ids].sort()]))
+    .update(JSON.stringify(goal ? [title, [...ids].sort(), goal] : [title, [...ids].sort()]))
     .digest("hex");
 
 /**
@@ -62,6 +66,20 @@ function cleanPlaylist(playlist) {
     );
   }
   return { title, videos };
+}
+
+/**
+ * The optional learning goal the user typed: trimmed, empty when absent.
+ *
+ * @throws {HttpError} 400 not a string or longer than MAX_GOAL (code invalid_goal)
+ */
+function cleanGoal(goal) {
+  if (goal == null) return "";
+  if (typeof goal !== "string") throw new HttpError(400, "goal must be text.", { code: "invalid_goal" });
+  const trimmed = goal.trim();
+  if (trimmed.length > MAX_GOAL)
+    throw new HttpError(400, `Keep the goal under ${MAX_GOAL} characters.`, { code: "invalid_goal" });
+  return trimmed;
 }
 
 /**
@@ -95,6 +113,9 @@ export function createSmartService({ py, ai, config, onChange = null }) {
       model: short(job.model, 80),
       ...extra
     };
+    // The worker reports the goal it used (typed or inferred from the videos); pass it on unchanged. The result
+    // itself (goal_source, playlist_name, stats, ...) is passed through as the worker sent it.
+    if (typeof job.goal === "string") out.goal = job.goal;
     if (state === "ready") {
       if (!isObj(job.result)) return { ...out, state: "error", error: "The analysis finished without a result." };
       out.result = job.result;
@@ -106,7 +127,7 @@ export function createSmartService({ py, ai, config, onChange = null }) {
   /**
    * POST /smart - starts a run for the playlist in the body.
    *
-   * @param {unknown} body  {playlist: {title, videos}, provider?, model?}
+   * @param {unknown} body  {playlist: {title, videos}, goal?, provider?, model?}
    * @param {{apiKey: string|null}} keys  from the request headers
    * @returns {Promise<object>} the status of the new run (state "queued")
    * @param {{reserve: Function, refund: Function}} [meter]  the server-key allowance (services/server-quota-service.js)
@@ -116,12 +137,15 @@ export function createSmartService({ py, ai, config, onChange = null }) {
   async function start(body, keys, meter = NO_METER) {
     if (!isObj(body)) throw bad("Send a JSON object {playlist, provider?, model?}.");
     const playlist = cleanPlaylist(body.playlist);
+    const goal = cleanGoal(body.goal);
     const provider = providerId(body.provider, config.pySmartProvider);
     // PY_SMART_MODEL names a model of PY_SMART_PROVIDER; another provider uses the worker's default model.
     const model = modelName(body.model) || (provider === config.pySmartProvider ? config.pySmartModel : "");
     await ai.requireKey(provider, keys.apiKey, "smart");
 
-    const payload = { goal: playlist.title, videos: playlist.videos, provider };
+    // The title is only a hint; the worker infers the goal unless the user typed one.
+    const payload = { name: playlist.title, videos: playlist.videos, provider };
+    if (goal) payload.goal = goal;
     if (model) payload.model = model;
     if (keys.apiKey) payload.api_key = keys.apiKey;
     // Only a run the worker really starts (202) spends the user's server-key allowance.
@@ -155,7 +179,8 @@ export function createSmartService({ py, ai, config, onChange = null }) {
     return toPublic(job, {
       fingerprint: fingerprintOf(
         playlist.title,
-        playlist.videos.map((v) => v.id)
+        playlist.videos.map((v) => v.id),
+        goal
       ),
       generatedAt: new Date().toISOString()
     });
