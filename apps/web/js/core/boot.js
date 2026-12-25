@@ -85,6 +85,7 @@ window.AQ = window.AQ || {};
     "js/features/dashboard/activity-log.js",
     "js/features/dashboard/activity-hooks.js",
     "js/features/dashboard/goals.js",
+    "js/features/dashboard/chart-geometry.js",
     "js/features/dashboard/charts.js",
     "js/features/dashboard/hud-metrics.js",
     "js/features/dashboard/hud-gauges.js",
