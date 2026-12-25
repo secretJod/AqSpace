@@ -86,7 +86,8 @@ def test_html_has_fonts_embedded_offline(notes):
     assert html.count("@font-face") >= 6
     assert "data:font/ttf;base64," in html
     assert "http://" not in html.replace("http://www.w3.org/2000/svg", "")
-    assert "https://" not in html
+    # the only https URL is the YouTube link a timestamp opens (a link target, never loaded by the page)
+    assert "https://" not in html.replace("'https://www.youtube.com/watch?v='", "")
 
 
 TYPES = ["flow", "stack", "compare", "cycle", "tree", "timeline", "mindmap", "sequence"]

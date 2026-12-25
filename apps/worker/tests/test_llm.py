@@ -511,8 +511,8 @@ def test_map_reduce_long_transcript_groq(monkeypatch, sleeps):
     later = [c for c in rec.calls if kind_of(c) == "batch"][1]
     assert "already written" in later["json"]["messages"][1]["content"]
     # result is validated
-    assert [s["number"] for s in notes["sections"]] == list(range(2, 2 + len(notes["sections"])))
-    assert notes["cover"]["toc"][0].startswith("2. ")
+    assert [s["number"] for s in notes["sections"]] == list(range(1, 1 + len(notes["sections"])))
+    assert notes["cover"]["toc"][0].startswith("1. ")
     assert notes["meta"]["duration"] == "2:00:00" and notes["meta"]["title"] == "Caching 101"
     assert notes["glossary"]
     # progress: all "notes" stage, monotonic non-decreasing, ends at 100
@@ -717,7 +717,7 @@ def test_validate_messy_input():
     tr = make_transcript(5)
     n = validate_notes(raw, tr, model="groq/llama")
     s1, s2 = n["sections"]
-    assert (s1["number"], s2["number"]) == (2, 3)
+    assert (s1["number"], s2["number"]) == (1, 2)
     assert s1["title"] == "First topic" and s1["timestamp"] == "01:15"
     assert [b["type"] for b in s1["blocks"]] == [
         "paragraph",
@@ -743,11 +743,11 @@ def test_validate_messy_input():
     assert any(e.get("label") == "lab" for e in d["edges"])
     assert len(s1["key_takeaways"]) == 4
     assert s1["recall"] == {"q": "why?", "a": "because"}
-    assert s1["next"] == "pg. 3: Second"
+    assert s1["next"] == "pg. 2: Second"
     assert s2["diagram"] is None  # single node is not a diagram
-    assert s2["next"].startswith("pg. 4: ")
+    assert s2["next"].startswith("pg. 3: ")
     assert s2["recall"]["a"] == "kt"  # derived from takeaway
-    assert n["cover"]["toc"] == ["2. First topic", "3. Second"]
+    assert n["cover"]["toc"] == ["1. First topic", "2. Second"]
     assert n["cover"]["tagline"]
     assert n["glossary"] == [{"term": "cache", "definition": "fast"}]
     assert n["recap"]["points"] == ["a", "b"] and n["recap"]["title"]

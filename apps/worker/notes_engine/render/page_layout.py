@@ -20,8 +20,10 @@ Read next
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 
+from ..transcripts.youtube_urls import VIDEO_ID_RE, parse_video_id
 from .cover import COVER_TOC_MAX, cover_unit
 from .decorations import rings_svg
 from .fonts import font_face_css
@@ -42,10 +44,60 @@ def rough_js_source() -> str:
     return source.replace("</script", "<\\/script")  # must not close our <script> tag early
 
 
+def video_id(meta: dict) -> str:
+    """The YouTube video id of the notes (from ``meta.source_url``), or "" when there is none.
+
+    notebook.js needs it to turn a timestamp click into a seek request or a YouTube link."""
+    url = clean_text(meta.get("source_url"))
+    if not url:
+        return ""
+    try:
+        vid = parse_video_id(url)
+    except Exception:
+        return ""
+    return vid if VIDEO_ID_RE.match(vid) else ""
+
+
+_LEGACY_NEXT_RE = re.compile(r"^(\s*pg\.?\s*)(\d+)(.*)$", re.IGNORECASE | re.DOTALL)
+_LEGACY_TOC_RE = re.compile(r"^(\d+)(\..*)$", re.DOTALL)
+
+
+def renumber_from_one(notes: dict) -> dict:
+    """Shift notes saved with the old numbering (sections 2, 3, 4 ...) to start at 1.
+
+    Notes made before sections were numbered from 1 still sit in the caches. When the numbers are
+    exactly 2..n+1 in order, return a copy with the numbers, the "next" pointers and the cover's
+    contents shifted down by one; any other numbering is left alone."""
+    sections = as_list(notes.get("sections"))
+    numbers = [as_dict(s).get("number") for s in sections]
+    if not sections or numbers != list(range(2, len(sections) + 2)):
+        return notes
+
+    def shift_next(text: object) -> object:
+        match = _LEGACY_NEXT_RE.match(text) if isinstance(text, str) else None
+        return "%s%d%s" % (match.group(1), int(match.group(2)) - 1, match.group(3)) if match else text
+
+    def shift_toc(text: object) -> object:
+        match = _LEGACY_TOC_RE.match(text) if isinstance(text, str) else None
+        return "%d%s" % (int(match.group(1)) - 1, match.group(2)) if match else text
+
+    out = dict(notes)
+    out["sections"] = [
+        {**s, "number": s["number"] - 1, "next": shift_next(s.get("next"))} if isinstance(s, dict) else s
+        for s in sections
+    ]
+    cover = notes.get("cover")
+    if isinstance(cover, dict) and isinstance(cover.get("toc"), list):
+        out["cover"] = {**cover, "toc": [shift_toc(t) for t in cover["toc"]]}
+    return out
+
+
 # The page skeleton. Placeholders, in order: language, print flag (1/0), title (data attribute),
-# title (<title>), font CSS, notebook.css, rings template, the units, Rough.js tag, notebook.js.
+# video id (data attribute), title (<title>), font CSS, notebook.css, rings template, the units,
+# Rough.js tag, notebook.js.
 HTML_SKELETON = (
-    '<!DOCTYPE html>\n<html lang="%s" data-print="%s" data-doc-title="%s">\n<head>\n<meta charset="utf-8">\n'
+    '<!DOCTYPE html>\n<html lang="%s" data-print="%s" data-doc-title="%s" data-video-id="%s">\n<head>\n'
+    '<meta charset="utf-8">\n'
     '<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>%s — notebook</title>\n'
     "<style>%s</style>\n<style>%s</style>\n</head>\n<body>\n"
     '<template id="rings-tpl">%s</template>\n<div id="source">%s</div>\n<div id="pages"></div>\n'
@@ -59,7 +111,7 @@ def build_document(notes: dict, for_print: bool, rough_source: str | None = None
     ``rough_source`` overrides the inlined Rough.js ("" = leave it out); by default the vendored
     file is used. notes_engine/pdf.py passes it so tests can switch Rough.js off.
     """
-    notes = as_dict(notes)
+    notes = renumber_from_one(as_dict(notes))
     meta = as_dict(notes.get("meta"))
     title = clean_text(meta.get("title")) or "Lecture notes"
 
@@ -81,6 +133,7 @@ def build_document(notes: dict, for_print: bool, rough_source: str | None = None
         escape_html(clean_text(meta.get("language")) or "en"),
         "1" if for_print else "0",
         escape_html(title),
+        escape_html(video_id(meta)),
         escape_html(title),
         font_face_css(),
         css,

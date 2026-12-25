@@ -298,6 +298,21 @@ def test_route_inline_body_above_default_limit_is_accepted(ask_client):
     assert r.status_code == 200
 
 
+def test_route_accepts_exactly_the_note_limit(ask_client):
+    client, calls = ask_client(groq_reply({"answer": "x", "found": True, "cite": [1]}))
+    notes = [{**INLINE[0], "video_id": "A" * 10 + chr(65 + i)} for i in range(assistant.MAX_INLINE_NOTES)]
+    assert len(notes) == 20
+    r = client.post("/api/ask", json=inline_body(notes=notes))
+    assert r.status_code == 200 and len(calls) == 1
+
+
+def test_route_over_the_note_limit_is_413_with_code(ask_client):
+    client, calls = ask_client(groq_reply({}))
+    r = client.post("/api/ask", json=inline_body(notes=INLINE[:1] * (assistant.MAX_INLINE_NOTES + 1)))
+    assert r.status_code == 413 and calls == []
+    assert r.get_json()["code"] == "too_many_notes" and "20" in r.get_json()["error"]
+
+
 @pytest.mark.parametrize(
     "override,status",
     [

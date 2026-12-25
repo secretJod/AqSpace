@@ -111,39 +111,57 @@ Start reading at `src/app.js`, then `src/routes/index.js`, then one area end to 
 
 ## Environment variables
 
-| Variable                       | Default                                             | Meaning                                                                             |
-| ------------------------------ | --------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `HOST`                         | `127.0.0.1`                                         | listen address; `0.0.0.0` only inside the container                                 |
-| `PORT`                         | `5180`                                              | listen port                                                                         |
-| `DB_FILE`                      | `apps/api/data/aq.db`                               | SQLite file, created and migrated on start                                          |
-| `UI_DIR`                       | `apps/web`                                          | the web app served on `/`                                                           |
-| `PY_NOTES_URL`                 | `http://127.0.0.1:5055`                             | the worker; must be loopback unless `ALLOW_REMOTE_PY=1`                             |
-| `ALLOW_REMOTE_PY`              | off                                                 | `1` allows a worker on another host                                                 |
-| `PY_NOTES_PROVIDER`            | `groq`                                              | provider sent to the worker for notes jobs                                          |
-| `PY_SMART_PROVIDER`            | `gemini`                                            | provider sent to the worker for smart runs                                          |
-| `PY_SMART_MODEL`               | empty                                               | model for smart runs; empty = the worker's default                                  |
-| `NOTES_REQUIRE_MEMBERSHIP`     | `1`                                                 | `0` lets a user start notes for any video, not only ones in their playlists         |
-| `NOTES_MAX_AUTO_RESUMES`       | `3`                                                 | how often a notes job is re-submitted after the worker lost it                      |
-| `BODY_LIMIT`                   | `256kb`                                             | JSON body limit (`/sync/import` allows 2 MB)                                        |
-| `LOG`                          | `1`                                                 | `0` silences the request log                                                        |
-| `RATE_LIMIT_PER_MIN`           | `600`                                               | requests per client per minute on `/api/v1`                                         |
-| `RATE_LIMIT_HEAVY_PER_MIN`     | `20`                                                | starting notes or smart runs, YouTube imports and AI key tests, per minute          |
-| `TRUST_CF_HEADERS`             | off                                                 | `1` rate-limits each tunnel visitor by `CF-Connecting-IP` (loopback proxy only)     |
-| `TUNNEL_ORIGINS`               | empty                                               | extra page origins allowed by CORS, e.g. `https://*.trycloudflare.com`              |
-| `AUTH_MODE`                    | `local`                                             | `local` (one built-in user) or `google`                                             |
-| `GOOGLE_CLIENT_ID` / `_SECRET` | empty                                               | Google OAuth web client (required for `google`)                                     |
-| `GOOGLE_REDIRECT_URI`          | `http://localhost:5180/api/v1/auth/google/callback` | must match the Google Cloud Console exactly                                         |
-| `SESSION_SECRET`               | empty                                               | at least 32 characters, signs the OAuth state cookie (required for `google`)        |
-| `AQ_KEY_SECRET`                | empty                                               | base64 of 32 bytes; encrypts users' AI keys. Empty: created in `AQ_KEY_SECRET_FILE` |
-| `AQ_KEY_SECRET_FILE`           | `apps/api/data/.key-secret`                         | where the generated secret is kept (owner-only file, git-ignored)                   |
-| `SESSION_MAX_AGE_HOURS`        | `168`                                               | session lifetime                                                                    |
-| `AUTH_AFTER_LOGIN`             | `/`                                                 | where sign-in lands when no `?next=` was given                                      |
-| `AQ_DEV_TOOLS`                 | `1`                                                 | `0` turns the /dev tracker off (404)                                                |
-| `AQ_DEVLOG_DIR`                | `apps/api/data/devlogs`                             | saved tracker history; empty = memory only                                          |
-| `AQ_DEVLOG_DAYS`               | `14`                                                | days of saved history to keep                                                       |
-| `AQ_RUN_DIR`                   | `.run` (repo root)                                  | folder with service console logs for /dev; empty = off                              |
+| Variable                       | Default                                             | Meaning                                                                              |
+| ------------------------------ | --------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `HOST`                         | `127.0.0.1`                                         | listen address; `0.0.0.0` only inside the container                                  |
+| `PORT`                         | `5180`                                              | listen port                                                                          |
+| `DB_FILE`                      | `apps/api/data/aq.db`                               | SQLite file, created and migrated on start                                           |
+| `UI_DIR`                       | `apps/web`                                          | the web app served on `/`                                                            |
+| `PY_NOTES_URL`                 | `http://127.0.0.1:5055`                             | the worker; must be loopback unless `ALLOW_REMOTE_PY=1`                              |
+| `ALLOW_REMOTE_PY`              | off                                                 | `1` allows a worker on another host                                                  |
+| `PY_NOTES_PROVIDER`            | `groq`                                              | provider sent to the worker for notes jobs                                           |
+| `PY_SMART_PROVIDER`            | `gemini`                                            | provider sent to the worker for smart runs                                           |
+| `PY_SMART_MODEL`               | empty                                               | model for smart runs; empty = the worker's default                                   |
+| `NOTES_REQUIRE_MEMBERSHIP`     | `1`                                                 | `0` lets a user start notes for any video, not only ones in their playlists          |
+| `NOTES_MAX_AUTO_RESUMES`       | `3`                                                 | how often a notes job is re-submitted after the worker lost it                       |
+| `BODY_LIMIT`                   | `256kb`                                             | JSON body limit (`/sync/import` allows 2 MB)                                         |
+| `LOG`                          | `1`                                                 | `0` silences the request log                                                         |
+| `RATE_LIMIT_PER_MIN`           | `600`                                               | requests per client per minute on `/api/v1`                                          |
+| `RATE_LIMIT_HEAVY_PER_MIN`     | `20`                                                | starting notes or smart runs, YouTube imports and AI key tests, per minute           |
+| `TRUST_CF_HEADERS`             | off                                                 | `1` rate-limits each tunnel visitor by `CF-Connecting-IP` (loopback proxy only)      |
+| `TUNNEL_ORIGINS`               | empty                                               | extra page origins allowed by CORS, e.g. `https://*.trycloudflare.com`               |
+| `PUBLIC_HOSTS`                 | empty                                               | exact host names an edge forwards unchanged (e.g. a zrok share)                      |
+| `AUTH_MODE`                    | `local`                                             | `local` (one built-in user) or `google`                                              |
+| `GOOGLE_CLIENT_ID` / `_SECRET` | empty                                               | Google OAuth web client (required for `google`)                                      |
+| `GOOGLE_REDIRECT_URI`          | `http://localhost:5180/api/v1/auth/google/callback` | must match the Google Cloud Console exactly                                          |
+| `SESSION_SECRET`               | empty                                               | at least 32 characters, signs the OAuth state cookie (required for `google`)         |
+| `AQ_KEY_SECRET`                | empty                                               | base64 of 32 bytes; encrypts users' AI keys. Empty: created in `AQ_KEY_SECRET_FILE`  |
+| `AQ_KEY_SECRET_FILE`           | `apps/api/data/.key-secret`                         | where the generated secret is kept (owner-only file, git-ignored)                    |
+| `SESSION_MAX_AGE_HOURS`        | `168`                                               | session lifetime                                                                     |
+| `AUTH_AFTER_LOGIN`             | `/`                                                 | where sign-in lands when no `?next=` was given                                       |
+| `MAX_USERS`                    | `100`                                               | sign-up cap for Google accounts; later sign-ups land on `/?waitlist=1`; `0` = no cap |
+| `SERVER_KEY_NOTES_PER_DAY`     | `5` (google), `0` (local)                           | new notes per user per 24 h on the server's AI key; `0` = unlimited                  |
+| `SERVER_KEY_SMART_PER_DAY`     | `3` (google), `0` (local)                           | smart arrange runs per user per 24 h on the server's AI key; `0` = unlimited         |
+| `SERVER_KEY_ASK_PER_DAY`       | `30` (google), `0` (local)                          | assistant questions per user per 24 h on the server's AI key; `0` = unlimited        |
+| `AQ_DEV_TOOLS`                 | `1`                                                 | `0` turns the /dev tracker off (404)                                                 |
+| `AQ_DEVLOG_DIR`                | `apps/api/data/devlogs`                             | saved tracker history; empty = memory only                                           |
+| `AQ_DEVLOG_DAYS`               | `14`                                                | days of saved history to keep                                                        |
+| `AQ_RUN_DIR`                   | `.run` (repo root)                                  | folder with service console logs for /dev; empty = off                               |
 
 Secrets only come from the environment (or the repo's `.env` via docker compose); they are never logged.
+
+### Launch limits
+
+- **Sign-up cap.** An existing Google account always signs in. A new one is created only while fewer than
+  `MAX_USERS` Google accounts exist; otherwise no account or session is made, the browser lands on `/?waitlist=1`
+  and `/auth/status` answers `waitlist: true` for that browser (a signed marker cookie, 24 h).
+- **Server-key buckets.** Work that runs on the server's own AI key (no `X-AQ-AI-Key` header) spends one token
+  from the user's bucket for that task. Buckets refill continuously (a limit of 5 gives one token back every
+  4.8 h) and live in the `server_quota` table. Only a newly started worker job (or an answered question) costs a
+  token; cached notes, a job that is already running and failures are free. Requests with the user's own key are
+  never counted. An empty bucket answers 429 `{error, code: "server_quota_exhausted", task, retryAfterSec}` with
+  a `Retry-After` header. `GET /ai/quota` returns, per task,
+  `{capacity, unlimited, remaining, nextTokenInSec, fullInSec}` (`remaining` is `null` when unlimited).
 
 ## Endpoints (`/api/v1`)
 
@@ -151,29 +169,31 @@ All JSON. Errors are `{"error": "message", "code"?: "..."}` with 400 (validation
 403 (origin or permission), 404, 409 (conflict), 413, 422 (the worker refused the input), 429 (with `Retry-After`)
 and 502/503 (worker problems, `py_offline`). Everything after `authenticate` is scoped to `req.user`.
 
-| Method and path                                            | Purpose                                                                                      |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `GET /health` (`?deep=1` also asks the worker)             | `{ok, service, version, uptimeSec, db, notesService?, localModel?, dbBusy?}`; no sign-in     |
-| `GET /auth/status`                                         | `{authMode, signedIn, user, loginUrl}`; no sign-in                                           |
-| `GET /auth/google/login`, `/callback`, `POST /auth/logout` | Google sign-in (`AUTH_MODE=google` only)                                                     |
-| `GET /me`                                                  | `{user, bootstrapped}`                                                                       |
-| `GET /playlists` (`?include=videos`)                       | the user's playlists                                                                         |
-| `POST /playlists`                                          | `{name, description?, id?, videos?, source?}` -> 201 `{playlist, added, skipped}`            |
-| `GET` / `PATCH` / `DELETE /playlists/:id`                  | one playlist; PATCH takes `{name?, description?}`                                            |
-| `POST /playlists/:id/videos`                               | one video -> 201 `{video}`, or `{videos: [...]}` -> `{added, skipped, playlist}`             |
-| `PUT /playlists/:id/videos/order`                          | `{order: [videoId, ...]}`, every video exactly once                                          |
-| `PATCH` / `DELETE /playlists/:id/videos/:videoId`          | edit or move one video / remove it                                                           |
-| `GET /progress`, `GET` / `PUT /progress/:videoId`          | watch progress `{pos, dur, done, updated}`; an older `updated` is ignored (`stale: true`)    |
-| `GET /notes`, `GET /notes/:videoId`                        | notes state `none / queued / running / ready / error`                                        |
-| `POST /notes/:videoId`                                     | start notes: 202 new job, 200 existing job or cached notes                                   |
-| `GET /notes/:videoId/html`, `/pdf`                         | the finished file, streamed from the worker                                                  |
-| `GET /notes/:videoId/draft`                                | live preview while the user's job runs: the pages finished so far (`pages` in the status)    |
-| `GET /ai`                                                  | the user's AI keys and task choices (see "AI keys" below)                                    |
-| `PUT /ai/keys/:provider`, `POST .../test`, `DELETE`        | save (after a live test), re-test or remove one of the user's keys                           |
-| `PUT /ai/tasks/:task`                                      | `{provider}` (or `null` for the default): which provider a task uses                         |
-| `GET` / `POST /playlists/:id/smart`                        | smart arrange runs for a playlist (2 to 20 videos)                                           |
-| `GET /import/youtube?url=`                                 | reads a YouTube playlist through the worker (only the validated `list=` id is forwarded)     |
-| `POST /sync/import`                                        | `{mode: "merge" or "replace", playlists, progress}`: imports the browser's localStorage data |
+| Method and path                                            | Purpose                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /health` (`?deep=1` also asks the worker)             | `{ok, service, version, uptimeSec, db, notesService?, localModel?, dbBusy?}`; no sign-in                                                                                                                                                                                                                                                                |
+| `GET /auth/status`                                         | `{authMode, signedIn, user, loginUrl, migration, googleClientId, waitlist, signupOpen}`; no sign-in                                                                                                                                                                                                                                                     |
+| `GET /ai/quota`                                            | the user's server-key buckets `{tasks: {notes, smart, assistant}, periodSec}` (see below)                                                                                                                                                                                                                                                               |
+| `GET /auth/google/login`, `/callback`, `POST /auth/logout` | Google sign-in (`AUTH_MODE=google` only)                                                                                                                                                                                                                                                                                                                |
+| `GET /me`                                                  | `{user, bootstrapped}`                                                                                                                                                                                                                                                                                                                                  |
+| `GET /playlists` (`?include=videos`)                       | the user's playlists                                                                                                                                                                                                                                                                                                                                    |
+| `POST /playlists`                                          | `{name, description?, id?, videos?, source?}` -> 201 `{playlist, added, skipped}`                                                                                                                                                                                                                                                                       |
+| `GET` / `PATCH` / `DELETE /playlists/:id`                  | one playlist; PATCH takes `{name?, description?}`                                                                                                                                                                                                                                                                                                       |
+| `POST /playlists/:id/videos`                               | one video -> 201 `{video}`, or `{videos: [...]}` -> `{added, skipped, playlist}`                                                                                                                                                                                                                                                                        |
+| `PUT /playlists/:id/videos/order`                          | `{order: [videoId, ...]}`, every video exactly once                                                                                                                                                                                                                                                                                                     |
+| `PATCH` / `DELETE /playlists/:id/videos/:videoId`          | edit or move one video / remove it                                                                                                                                                                                                                                                                                                                      |
+| `GET /progress`, `GET` / `PUT /progress/:videoId`          | watch progress `{pos, dur, done, updated}`; an older `updated` is ignored (`stale: true`)                                                                                                                                                                                                                                                               |
+| `GET /notes`, `GET /notes/:videoId`                        | notes state `none / queued / running / ready / error`                                                                                                                                                                                                                                                                                                   |
+| `POST /notes/:videoId`                                     | start notes: 202 new job, 200 existing job or cached notes                                                                                                                                                                                                                                                                                              |
+| `GET /notes/:videoId/html`, `/pdf`                         | the finished file, streamed from the worker                                                                                                                                                                                                                                                                                                             |
+| `GET /notes/:videoId/draft`                                | live preview while the user's job runs: the pages finished so far (`pages` in the status)                                                                                                                                                                                                                                                               |
+| `GET /ai`                                                  | the user's AI keys and task choices (see "AI keys" below)                                                                                                                                                                                                                                                                                               |
+| `PUT /ai/keys/:provider`, `POST .../test`, `DELETE`        | save (after a live test), re-test or remove one of the user's keys                                                                                                                                                                                                                                                                                      |
+| `PUT /ai/tasks/:task`                                      | `{provider}` (or `null` for the default): which provider a task uses                                                                                                                                                                                                                                                                                    |
+| `POST /smart`, `GET /smart/:jobId`                         | smart arrange: `{playlist, goal?, provider?, model?}` (2 to 20 videos; the title goes to the worker as `name`; an optional typed `goal` is trimmed, at most 120 characters, else 400 `invalid_goal`, and without one the worker infers it). The status passes on the worker's `goal` and its result (`goal_source`, `playlist_name`, `stats`) unchanged |
+| `POST /ai/ask`                                             | ask a question over notes sent in `context`: at most 20 notes per question (the worker's limit), else 400 `too_many_notes`                                                                                                                                                                                                                              |
+| `GET /import/youtube?url=`                                 | reads a YouTube playlist through the worker (only the validated `list=` id is forwarded)                                                                                                                                                                                                                                                                |
+| `POST /sync/import`                                        | `{mode: "merge" or "replace", playlists, progress}`: imports the browser's localStorage data                                                                                                                                                                                                                                                            |
 
 Outside `/api`: `GET /static/fonts/:file` (fonts for the notes page, from the worker), `/dev/*` and the web app.
 
@@ -199,7 +219,8 @@ owner's jobs.
 
 ## Security model
 
-- Listens on `127.0.0.1`; the `Host` header must be localhost (DNS-rebinding guard).
+- Listens on `127.0.0.1`; the `Host` header must be localhost or one of the exact names in `PUBLIC_HOSTS`
+  (DNS-rebinding guard). Wildcards are not accepted, so a hostile name pointed at this machine is still refused.
 - CORS only for loopback pages and `TUNNEL_ORIGINS`; a foreign `Origin` on a write is refused (403). This is the
   CSRF defence, together with JSON-only bodies and `SameSite=Lax` cookies.
 - Security headers and CSP are set by hand in `middleware/security-headers.js`; `/api` replies are `no-store`.
@@ -207,7 +228,7 @@ owner's jobs.
 - Only web asset files of `apps/web` are served: no dot-files, `_` folders, package files, docs or screenshots.
 - The worker is called only on fixed paths with validated ids, must be on loopback, and its redirects are refused.
 - Google sessions are server-side: the cookie holds a random token, the database only its SHA-256, logout deletes it.
-- `/dev` answers only on this machine: anything that came through the tunnel (proxy headers) gets a plain 404.
+- `/dev` answers only on this machine: anything that came through a tunnel or proxy (proxy headers) gets a plain 404.
 - The request log holds method, path, status and time only.
 - AI keys travel only in request bodies, are stored encrypted, are never returned (only `last4`) and never logged;
   `/ai` replies are `no-store`. A key saved by one user is never used for, or visible to, another.

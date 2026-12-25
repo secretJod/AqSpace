@@ -19,7 +19,15 @@ from __future__ import annotations
 
 
 class IngestError(Exception):
-    """Raised for any ingestion failure. The message is safe to show to users."""
+    """Raised for any ingestion failure. The message is safe to show to users.
+
+    ``code`` is a short machine-readable reason (a value of ``FAILURE_CODES``, such as
+    ``"youtube_blocked"``) when the failure has one, else ``None``.
+    """
+
+    def __init__(self, message: str = "", code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 class PlaylistError(IngestError):
@@ -59,9 +67,10 @@ MSG_AGE = (
     "without a signed-in account. Please pick a video that isn't age-restricted."
 )
 MSG_BLOCKED = (
-    "YouTube is rate-limiting or blocking requests from this computer or "
-    "network (IP block), so the transcript can't be fetched right now. Wait a "
-    "few minutes and try again, or switch network / disable the VPN."
+    "YouTube is blocking transcript requests from this server right now (it asks the "
+    "server to sign in to prove it is not a bot, or rate-limits its network). Wait a few "
+    "minutes and try again. If it keeps happening, the server owner can give the server "
+    "a YouTube cookies file (see the worker README)."
 )
 MSG_NO_CAPTIONS = (
     "This video has no usable captions (the creator turned them off or none "
@@ -85,6 +94,16 @@ FAILURE_MESSAGES = {
     "blocked": MSG_BLOCKED,
     "nocaps": MSG_NO_CAPTIONS,
     "other": "Couldn't fetch the transcript for this video. Please try again in a moment.",
+}
+# The machine-readable code that goes with each message (IngestError.code, the job's error_code).
+FAILURE_CODES = {
+    "invalid": "invalid_url",
+    "unavailable": "video_unavailable",
+    "age": "age_restricted",
+    "live": "live_stream",
+    "blocked": "youtube_blocked",
+    "nocaps": "no_captions",
+    "other": "transcript_failed",
 }
 
 # --------------------------------------------------------------------------- #
@@ -135,7 +154,15 @@ def ytdlp_error_kind(msg: str) -> str:
     if "live event will begin" in m or "premieres in" in m or "is live" in m:
         return "live"
     # note: "and" binds tighter than "or" - the last test means ("rate" in m and "limit" in m)
-    if "not a bot" in m or "429" in m or "too many requests" in m or "rate" in m and "limit" in m:
+    if (
+        "not a bot" in m
+        or "sign in to confirm" in m
+        or "po token" in m
+        or "429" in m
+        or "too many requests" in m
+        or "rate" in m
+        and "limit" in m
+    ):
         return "blocked"
     return "other"
 

@@ -76,7 +76,9 @@ test("local mode: /auth/status is signed in as the local user; /me has the full 
     user: { id: 1, name: "local", email: null, picture: null },
     loginUrl: "/api/v1/auth/google/login",
     migration: "none",
-    googleClientId: null
+    googleClientId: null,
+    waitlist: false,
+    signupOpen: true
   });
   const me = await t.get("/api/v1/me");
   assert.deepEqual(me.json, { user: { id: 1, name: "local", email: null, picture: null }, bootstrapped: false });
@@ -91,7 +93,9 @@ test("google mode: status works signed out; other routes give 401 auth_required;
     user: null,
     loginUrl: "/api/v1/auth/google/login",
     migration: "none",
-    googleClientId: G.clientId
+    googleClientId: G.clientId,
+    waitlist: false,
+    signupOpen: true
   });
   for (const p of ["/api/v1/me", "/api/v1/playlists", "/api/v1/notes/" + VID(1), "/api/v1/migration/export"]) {
     const r = await t.get(p);

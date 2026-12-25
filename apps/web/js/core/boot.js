@@ -48,6 +48,8 @@ window.AQ = window.AQ || {};
     //    between the app and the sign-in screen.
     "js/core/demo-cleanup.js",
     "js/core/util.js",
+    "js/core/quota.js",
+    "js/core/eta.js",
     "js/core/store.js",
     "js/core/api.js",
     "js/features/profile/profile.js",
@@ -90,6 +92,7 @@ window.AQ = window.AQ || {};
     "js/features/settings/sync-section.js", // "Sync across devices": Google Drive status and switches
     "js/features/settings/data-transfer.js", // "Export my data" / "Import my data" (a JSON file)
     "js/features/settings/settings-view.js", // the Settings page (#/settings): AI keys, your data, version
+    "js/features/ai/assistant-logic.js", // pure helpers of the AI tab: choosing notes, parsing answers
     "js/features/ai/ai-assistant.js", // the AI tab (#/ai): ask questions about your own notes
 
     // 5. The app: router and screens. Loaded last because it uses everything above.

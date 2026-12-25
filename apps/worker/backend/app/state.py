@@ -140,7 +140,7 @@ class State:
         with self.lock:
             out = {k: job[k] for k in ("status", "stage", "pct", "message") if k in job}
             out["pages"] = int(job.get("pages") or 0)  # sections already readable in draft.html
-            for k in ("error", "meta", "links", "warning", "chunk", "chunks", "cache_key"):
+            for k in ("error", "error_code", "meta", "links", "warning", "chunk", "chunks", "cache_key"):
                 if job.get(k):
                     out[k] = job[k]
             out["job_id"] = job["id"]

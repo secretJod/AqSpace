@@ -17,7 +17,8 @@ The system is three apps in one repository:
 ```
   browser (apps/web)
      |
-     |  https, optional: Cloudflare quick tunnel (docker compose --profile tunnel)
+     |  https: production via workers.dev -> zrok reserved share;
+     |         local dev, optional: Cloudflare quick tunnel (docker compose --profile tunnel)
      v
   api  127.0.0.1:5180  ----------------------------->  SQLite  apps/api/data/aq.db
      |   serves apps/web on /  and JSON on /api/v1
@@ -34,8 +35,14 @@ The system is three apps in one repository:
 
 In Docker (`docker-compose.yml`) the worker runs as `notes-ai` and the API as `aq-api`. The API joins the worker's
 network namespace, so both talk over `127.0.0.1` and only port 5180 is published, and only on the host's loopback.
-The optional `tunnel` service joins the same namespace and forwards a temporary `trycloudflare.com` address to port
-5180.
+For local development, the optional `tunnel` service joins the same namespace and forwards a temporary
+`trycloudflare.com` address to port 5180.
+
+In production (`deploy/docker-compose.prod.yml`) the same two containers run on a self-hosted server. Visitors open
+the public `workers.dev` address; a Cloudflare Worker forwards each request to a zrok reserved share with a fixed
+name, and a zrok agent on the server passes it to the API on loopback. zrok keeps the visitor's `Host` header, so the
+API accepts the exact names listed in `PUBLIC_HOSTS`. Deploys run from GitHub Actions on a self-hosted runner, with a
+health check and automatic rollback; see [`deploy/README.md`](../deploy/README.md).
 
 ## Main flows
 
@@ -73,7 +80,9 @@ and saves the result as a normal playlist. Nothing syncs back from YouTube later
 after 24 hours; the API then marks the record expired and the user can generate the notes again.
 
 **Smart arrange.** For a playlist of 2 to 20 videos, `POST /api/v1/playlists/:id/smart` starts a run in which a
-language model suggests the best order, finds missing topics and proposes videos for them. It is also an
+language model works out the learning goal from the videos themselves (transcripts and any finished notes; the
+playlist name is only a hint, and an explicit goal wins), suggests the best order, finds missing topics and
+proposes videos for them. It is also an
 asynchronous job (`POST /api/smart` and `GET /api/smart/<id>` on the worker). The API stores the result in
 `smart_runs`, keyed by a fingerprint of the goal and the video ids, so the same request is answered from the
 database. The contract is in [smart-playlist-contract.md](../apps/worker/docs/smart-playlist-contract.md).
@@ -99,7 +108,8 @@ The browser's `localStorage` is a cache. The API is the source of truth whenever
 
 ## Security model
 
-- Both services bind to `127.0.0.1` and reject requests whose `Host` is not local (DNS-rebinding guard). The worker
+- Both services bind to `127.0.0.1` and reject requests whose `Host` is not local (DNS-rebinding guard). The API
+  also accepts the exact public names in `PUBLIC_HOSTS` (no wildcards), for an edge that forwards `Host` unchanged. The worker
   is never published; the API is its only caller and calls it only on fixed paths with validated ids.
 - The API allows cross-origin requests only from loopback pages and `TUNNEL_ORIGINS`, and refuses writes from any
   other origin. Together with JSON-only bodies and `SameSite=Lax` cookies this is the CSRF defence.
@@ -110,8 +120,8 @@ The browser's `localStorage` is a cache. The API is the source of truth whenever
 - Per-client rate limits (a stricter one for starting jobs and imports), body size limits, and error replies without
   stack traces.
 - Provider keys live only in `apps/worker/backend/.env`, are scrubbed from every error and log line, and never appear
-  in a response. The `/dev` tracker answers only on the local machine, never through the tunnel.
-- With a tunnel and `AUTH_MODE=local`, anyone with the link can use the app and its AI keys. Turn on Google sign-in
+  in a response. The `/dev` tracker answers only on the local machine, never through a tunnel or the public share.
+- With a public link and `AUTH_MODE=local`, anyone with the link can use the app and its AI keys. Turn on Google sign-in
   before sharing it.
 
 ## Configuration
@@ -123,7 +133,7 @@ Settings come from environment variables; secrets only from `.env` files, which 
 | `apps/worker/backend/.env` | Provider keys (`GEMINI_API_KEY`, `GROQ_API_KEY`, `NVIDIA_API_KEY`, ...) and worker settings. Template: `apps/worker/backend/.env.example`. |
 | `.env` at the repository root | Sign-in for the API: `AUTH_MODE`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `SESSION_SECRET`. |
 | Shell, before `docker compose up` | `PY_NOTES_PROVIDER` and `PY_SMART_PROVIDER` (`gemini` by default in Docker), `AQ_DEV_TOOLS`. |
-| `docker-compose.yml` | Fixed wiring: the worker URL, tunnel origins, fallback, cache and scratch folders, bind mounts. |
+| `docker-compose.yml` | Fixed wiring: the worker URL, tunnel origins (production adds `PUBLIC_HOSTS` in `deploy/docker-compose.prod.yml`), fallback, cache and scratch folders, bind mounts. |
 
 The full lists, with defaults, are in the API README ("Environment variables") and the worker README
 ("Environment variables" and "Providers and fallback").

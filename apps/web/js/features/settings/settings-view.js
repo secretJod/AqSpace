@@ -70,6 +70,62 @@
    * @param {boolean} [long] Add the notes format and a worker that runs another commit.
    * @returns {string}
    */
+  /* "Free daily usage": what is left today of the free AI uses on the server's own key
+     (GET /api/v1/ai/quota). Tasks without a limit show "No daily limit"; a server without the endpoint
+     shows a short note instead of failing. */
+  var QUOTA_TASKS = [
+    { id: "notes", label: "New notes" },
+    { id: "smart", label: "Smart arrange" },
+    { id: "assistant", label: "Assistant questions" }
+  ];
+  function quotaSection() {
+    var sec = el("section", "ai-set__section");
+    sec.setAttribute("aria-labelledby", "ai-quota-title");
+    var h = el("h2", "ai-set__section-title", "Free daily usage");
+    h.id = "ai-quota-title";
+    sec.appendChild(h);
+    var card = el("div", "ai-set__card ai-quota");
+    var status = el("p", "ai-set__note muted", "Reading today's free usage…");
+    card.appendChild(status);
+    card.appendChild(
+      el(
+        "p",
+        "ai-quota__hint",
+        "Notes that are already in the shared library are always free. Adding your own key in AI keys above removes these limits."
+      )
+    );
+    sec.appendChild(card);
+    var ask =
+      AQ.api && AQ.api.request
+        ? AQ.api.request("GET", "/api/v1/ai/quota", undefined, { timeout: 8000 })
+        : Promise.resolve(null);
+    ask
+      .then(
+        function (r) {
+          return r && r.status === 200 && r.json && r.json.tasks ? r.json.tasks : null;
+        },
+        function () {
+          return null;
+        }
+      )
+      .then(function (tasks) {
+        if (!tasks || !AQ.quota) {
+          status.textContent = "Today's free usage could not be read right now.";
+          return;
+        }
+        var list = el("ul", "ai-quota__list");
+        QUOTA_TASKS.forEach(function (t) {
+          var line = AQ.quota.taskLine(tasks[t.id]);
+          var li = el("li", "ai-quota__row");
+          li.appendChild(el("span", "ai-quota__task", t.label));
+          li.appendChild(el("span", "ai-quota__left" + (line.unlimited ? " muted" : ""), line.text));
+          list.appendChild(li);
+        });
+        status.replaceWith(list);
+      });
+    return sec;
+  }
+
   function versionText(h, long) {
     if (!h || typeof h.version !== "string" || !h.version) return "";
     var parts = ["v" + h.version.replace(/^v/, "").slice(0, 20)];
@@ -109,6 +165,7 @@
     var body = el("div", "ai-set__body");
     keys.appendChild(body);
     root.appendChild(keys);
+    root.appendChild(quotaSection());
     var syncSec = AQ.syncSection && AQ.syncSection.section();
     if (syncSec) root.appendChild(syncSec);
     if (AQ.dataTransfer) root.appendChild(AQ.dataTransfer.section());

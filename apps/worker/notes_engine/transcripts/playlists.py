@@ -18,6 +18,7 @@ from .errors import (
     MSG_PLAYLIST_PRIVATE,
     PlaylistError,
 )
+from .youtube_auth import ytdlp_auth_opts
 from .youtube_urls import VIDEO_ID_RE, parse_playlist_id
 
 PLAYLIST_LIMIT = 200
@@ -107,6 +108,7 @@ def ytdlp_playlist(list_id: str, raw_limit: int) -> dict:
         "cachedir": False,
         "playlistend": raw_limit,
         "ignoreerrors": False,
+        **ytdlp_auth_opts(),  # optional cookies file / PO token, as for single videos
     }
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:

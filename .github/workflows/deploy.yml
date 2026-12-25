@@ -65,6 +65,11 @@ jobs:
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
           AUTH_MODE: ${{ vars.AUTH_MODE }}
           PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
+          PUBLIC_HOSTS: ${{ vars.PUBLIC_HOSTS }}
+          MAX_USERS: ${{ vars.MAX_USERS }}
+          SERVER_KEY_NOTES_PER_DAY: ${{ vars.SERVER_KEY_NOTES_PER_DAY }}
+          SERVER_KEY_SMART_PER_DAY: ${{ vars.SERVER_KEY_SMART_PER_DAY }}
+          SERVER_KEY_ASK_PER_DAY: ${{ vars.SERVER_KEY_ASK_PER_DAY }}
           PY_NOTES_PROVIDER: ${{ vars.PY_NOTES_PROVIDER }}
           NOTES_CACHE_REPO: ${{ vars.NOTES_CACHE_REPO }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
@@ -89,6 +94,11 @@ jobs:
           {
             echo "AUTH_MODE=${AUTH_MODE:-local}"
             echo "PUBLIC_ORIGIN=${PUBLIC_ORIGIN}"
+            echo "PUBLIC_HOSTS=${PUBLIC_HOSTS}"
+            echo "MAX_USERS=${MAX_USERS:-100}"
+            echo "SERVER_KEY_NOTES_PER_DAY=${SERVER_KEY_NOTES_PER_DAY:-5}"
+            echo "SERVER_KEY_SMART_PER_DAY=${SERVER_KEY_SMART_PER_DAY:-3}"
+            echo "SERVER_KEY_ASK_PER_DAY=${SERVER_KEY_ASK_PER_DAY:-30}"
             echo "PY_NOTES_PROVIDER=${PY_NOTES_PROVIDER:-gemini}"
             echo "GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}"
             echo "GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}"

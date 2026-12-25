@@ -45,9 +45,10 @@ async function sendCached(req, res, { key, upstream }) {
 /**
  * @param {object} notes  the notes service (services/notes-service.js)
  * @param {import("express").RequestHandler} heavyLimiter  rate limit for starting jobs and rendering
+ * @param {object} quota  the server-key allowance (services/server-quota-service.js)
  * @returns {import("express").Router}
  */
-export function notesRoutes(notes, heavyLimiter) {
+export function notesRoutes(notes, heavyLimiter, quota) {
   const router = Router();
   const lang = (req) => language(req.query.lang);
 
@@ -81,7 +82,9 @@ export function notesRoutes(notes, heavyLimiter) {
   /**
    * POST /notes/:videoId {language?, provider?, model?}; the AI key travels in X-AQ-AI-Key (and X-AQ-Groq-Key).
    * 200 = the cached gzip file (no key needed), 202 = status JSON of the job for these notes.
-   * Errors: 400 bad input / insecure_transport, 409 ai_key_required, 429 worker busy, 503 py_offline,
+   * Without the user's own key, a newly started job spends one token of the server-key allowance.
+   * Errors: 400 bad input / insecure_transport, 409 ai_key_required, 429 worker busy or server_quota_exhausted,
+   *         503 py_offline,
    *         422/502 the worker refused.
    */
   router.post("/notes/:videoId", heavyLimiter, async (req, res) => {
@@ -94,7 +97,7 @@ export function notesRoutes(notes, heavyLimiter) {
       provider: provider(body.provider, ""),
       model: model(body.model)
     };
-    const out = await notes.start(id, options, keys);
+    const out = await notes.start(id, options, keys, quota.meter(req.user.id, "notes", keys));
     if (out.hit) return sendCached(req, res, out.hit);
     res.set("Cache-Control", "no-store");
     res.status(202).json(out.status);

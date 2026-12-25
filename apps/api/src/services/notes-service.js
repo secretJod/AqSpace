@@ -19,6 +19,7 @@ import { HttpError } from "../utils/http-errors.js";
 import { CACHE_KEY_RE, JOB_ID_RE, isObj } from "../utils/validate.js";
 import { scrubKeys } from "../utils/ai-key-headers.js";
 import { short, startFailedError } from "./job-helpers.js";
+import { FREE_METER as NO_METER } from "./server-quota-service.js";
 
 const JOB_STATE = { queued: "queued", running: "running", done: "ready", error: "error" };
 /** Rendering a PDF from a body can take a while for long notes. */
@@ -144,10 +145,12 @@ export function createNotesService({ py, ai, config, onChange = null }) {
    * @param {string} videoId
    * @param {{language: string, provider?: string, model?: string}} options  validated by the route
    * @param {{apiKey: string|null, groqKey: string|null}} keys  from the request headers
+   * @param {{reserve: Function, refund: Function}} [meter]  the server-key allowance (services/server-quota-service.js)
    * @returns {Promise<{hit: {key, upstream: Response}} | {status: object}>}
-   * @throws {HttpError} 409 ai_key_required, 429 worker busy, 422 / 502 the worker refused, 503 py_offline
+   * @throws {HttpError} 409 ai_key_required, 429 worker busy or server_quota_exhausted, 422 / 502 the worker
+   *         refused, 503 py_offline
    */
-  async function start(videoId, { language, provider, model }, keys) {
+  async function start(videoId, { language, provider, model }, keys, meter = NO_METER) {
     const key = await lookup(videoId, language);
     if (key.cached) {
       const hit = await openCached(key);
@@ -165,8 +168,19 @@ export function createNotesService({ py, ai, config, onChange = null }) {
     if (keys.apiKey) body.api_key = keys.apiKey;
     if (keys.groqKey) body.groq_key = keys.groqKey;
 
-    const answer = await py.json("/api/jobs", { method: "POST", timeout, body });
+    // Only a job the worker really starts (202) spends the user's server-key allowance; a late cache hit,
+    // a busy worker or a refusal gives the token back.
+    meter.reserve();
+    let answer;
+    try {
+      answer = await py.json("/api/jobs", { method: "POST", timeout, body });
+    } catch (e) {
+      meter.refund();
+      throw e;
+    }
     const data = isObj(answer.json) ? answer.json : {};
+    const started = answer.status === 202 && JOB_ID_RE.test(String(data.job_id || ""));
+    if (!started) meter.refund();
     if (answer.status === 200 && data.cached === true) {
       // Someone else's notes reached the cache between our lookup and the start.
       const hit = await openCached({ ...key, cached: true });
@@ -174,7 +188,7 @@ export function createNotesService({ py, ai, config, onChange = null }) {
     }
     if (answer.status === 429)
       throw new HttpError(429, "The notes service is busy. Try again in a few seconds.", { retryAfter: 6 });
-    if (answer.status !== 202 || !JOB_ID_RE.test(String(data.job_id || ""))) {
+    if (!started) {
       const refused = startFailedError(answer, `The notes service answered with status ${answer.status}.`);
       refused.message = short(scrubKeys(refused.message, keys));
       throw refused;

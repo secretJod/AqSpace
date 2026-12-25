@@ -95,7 +95,18 @@ export function loadConfig(env = process.env, overrides = {}) {
       afterLogin: env.AUTH_AFTER_LOGIN || "/",
       authUrl: "https://accounts.google.com/o/oauth2/v2/auth",
       tokenUrl: "https://oauth2.googleapis.com/token",
-      tokeninfoUrl: "https://oauth2.googleapis.com/tokeninfo"
+      tokeninfoUrl: "https://oauth2.googleapis.com/tokeninfo",
+      // Sign-up cap: a new Google account is created only while fewer accounts exist; existing users always sign in
+      maxUsers: int(env.MAX_USERS, 100) // 0 = no cap
+    },
+
+    // Per-user daily allowance of AI work that runs on the server's own provider key (no key from the browser).
+    // Each task is a token bucket that refills continuously over 24 h; 0 = unlimited. The defaults apply to
+    // Google sign-in only: AUTH_MODE=local is a single owner on their own machine, unlimited unless set explicitly.
+    serverQuota: {
+      notes: int(env.SERVER_KEY_NOTES_PER_DAY, env.AUTH_MODE === "google" ? 5 : 0),
+      smart: int(env.SERVER_KEY_SMART_PER_DAY, env.AUTH_MODE === "google" ? 3 : 0),
+      assistant: int(env.SERVER_KEY_ASK_PER_DAY, env.AUTH_MODE === "google" ? 30 : 0)
     },
 
     // Timings for talking to the worker; maxAutoResumes = re-submits after the worker lost a job (restart)

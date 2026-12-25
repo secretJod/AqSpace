@@ -488,8 +488,8 @@
   gap: 12px;
   padding: 12px 14px;
   margin-top: 12px;
-  border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
-  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
   cursor: pointer;
 }
 .ai-opt:hover {
@@ -518,10 +518,40 @@
 }
 .ai-opt__warn {
   font-size: 13px;
-  color: #b45309;
+  /* The app is dark in every OS theme, so the warning stays light amber for contrast. */
+  color: #fbbf24;
 }
-@media (prefers-color-scheme: dark) {
-  .ai-opt__warn {
-    color: #fbbf24;
-  }
+.ai-opt:focus-within {
+  border-color: var(--line-strong);
+}
+
+/* Settings: "Free daily usage" panel (settings-view.js quotaSection) */
+.ai-quota__list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ai-quota__row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  font-size: 14px;
+}
+.ai-quota__task {
+  font-weight: 600;
+  color: var(--text);
+}
+.ai-quota__left {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.ai-quota__hint {
+  font-size: 13px;
+  color: var(--muted);
 }

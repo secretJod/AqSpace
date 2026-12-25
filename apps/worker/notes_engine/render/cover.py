@@ -96,7 +96,7 @@ def cover_unit(notes: dict, title: str) -> str:
     toc = [clean_text(t) for t in as_list(cover.get("toc")) if clean_text(t)][:24]
     if not toc or long_notes:
         toc = [
-            "%s. %s" % (as_dict(s).get("number", i + 2), clean_text(as_dict(s).get("title")))
+            "%s. %s" % (as_dict(s).get("number", i + 1), clean_text(as_dict(s).get("title")))
             for i, s in enumerate(as_list(notes.get("sections"))[:24])
         ]
     if long_notes:  # a 24 h lecture has 40-80 sections: the full list gets its own pages

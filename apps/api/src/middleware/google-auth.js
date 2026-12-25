@@ -18,6 +18,10 @@ import { readCookies, createSigner } from "../utils/cookies.js";
 
 const SESSION = "aq_session";
 const STATE = "aq_oauth_state";
+const WAITLIST = "aq_waitlist";
+const WAITLIST_MS = 24 * 3_600_000;
+/** Where a sign-in lands when the sign-up cap is reached; the UI shows its waitlist screen. */
+export const WAITLIST_PATH = "/?waitlist=1";
 const ISSUERS = new Set(["accounts.google.com", "https://accounts.google.com"]);
 
 /** Validates the Google settings at start-up so a misconfigured server fails fast instead of on the first login. */
@@ -39,7 +43,8 @@ function assertGoogleConfig(g) {
  * @param {object} deps.repo  the repository (users and sessions)
  * @param {typeof fetch} [deps.fetchImpl]  used to call Google (tests pass a fake)
  * @param {() => number} [deps.clock]
- * @returns {{ routes: import("express").Router, authenticate: Function, currentUser: (req) => number | null }}
+ * @returns {{ routes: import("express").Router, authenticate: Function, currentUser: (req) => number | null,
+ *             waitlisted: (req) => boolean }}
  * @throws {Error} when a setting is missing or SESSION_SECRET is shorter than 32 characters
  */
 export function createGoogleAuth(g, { repo, fetchImpl = fetch, clock = Date.now }) {
@@ -110,7 +115,14 @@ export function createGoogleAuth(g, { repo, fetchImpl = fetch, clock = Date.now 
       if (!ok) throw new HttpError(401, "Google sign-in failed.");
 
       const name = String(info.name || info.email || "user").slice(0, 200);
-      const uid = repo.upsertExternalUser(info.sub, name, info.email || null, safePicture(info.picture));
+      const uid = repo.upsertExternalUser(info.sub, name, info.email || null, safePicture(info.picture), g.maxUsers);
+      if (!uid) {
+        // The sign-up cap is reached: no account, no session. A signed marker (no personal data) lets
+        // /auth/status tell the UI to show the waitlist screen, also after a reload.
+        cookie(res, WAITLIST, s.sign({ exp: clock() + WAITLIST_MS }), WAITLIST_MS);
+        return res.redirect(302, WAITLIST_PATH);
+      }
+      clear(res, WAITLIST);
       cookie(res, SESSION, repo.createSession(uid, clock(), g.sessionMaxAgeMs), g.sessionMaxAgeMs);
       res.redirect(302, safeNext(saved.next) || g.afterLogin);
     } catch (e) {
@@ -137,7 +149,10 @@ export function createGoogleAuth(g, { repo, fetchImpl = fetch, clock = Date.now 
     next();
   }
 
-  return { routes, authenticate, currentUser };
+  /** True when this browser was turned away by the sign-up cap (signed, unexpired waitlist marker). */
+  const waitlisted = (req) => !!s.verify(readCookies(req)[WAITLIST], clock());
+
+  return { routes, authenticate, currentUser, waitlisted };
 }
 
 /**

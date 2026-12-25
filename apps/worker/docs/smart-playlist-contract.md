@@ -1,6 +1,13 @@
 # Smart playlist: contract between the layers
 
-The playlist NAME is the learning goal; its videos are the topics already covered.
+The learning goal comes from the videos. An explicit `goal` in the request wins; otherwise the sequencer infers it
+from what the videos teach (transcript excerpts and, when a video already has finished notes, their section headings
+and glossary terms). The playlist name is only a weak hint: when it conflicts with the content, the content wins.
+A video whose transcript could not be fetched (and has no notes) is judged from its title, is named in `checks`, and
+never shapes the goal. If no video could be read at all, the playlist name is used as the goal.
+
+Long videos are sampled across their whole length: 3 transcript windows plus one per 10 minutes beyond the first 10,
+up to 12 (5 on Groq because of its token-per-minute limit), and the profiler may return up to 15 topics per video.
 One run = 3 AI agents (profiler, sequencer, gap analyst) + code checks, implemented in
 `notes_engine/smart_playlist.py`. Change this contract only together with the API and the web app.
 
@@ -12,8 +19,10 @@ API keys come from the worker's `backend/.env` only and are never printed or log
 
 ## 1. Worker (port 5055)
 
-`POST /api/smart`   JSON `{ "goal": str (1-120), "videos": [{"id": 11-char, "title": str, "channel": str, "duration_sec": int}] (2..20),
+`POST /api/smart`   JSON `{ "name"?: str (0-120, the playlist name), "goal"?: str (0-120, explicit goal), "videos": [{"id": 11-char, "title": str, "channel": str, "duration_sec": int}] (2..20),
                          "provider": "gemini"|"groq", "model"?: str }`
+  At least one of `name` and `goal` must be non-empty. Without a `name` field (older callers), `goal` is read as the
+  playlist name and the goal is inferred.
   -> `202 {"job_id": hex}`; 400 for bad input (same error style as /api/jobs); 429 when busy; 503 if engine not installed.
   Keys come from `backend/.env` through the existing `server_key(provider)` (never from the browser).
   Default model for provider gemini is `gemini-3.5-flash-lite` (the old default `gemini-2.5-flash` returns 404 for new keys).
@@ -25,6 +34,8 @@ Result (only when status = done):
 ```json
 {
   "goal": "System Design Interview Prep",
+  "goal_source": "request"|"inferred"|"name",
+  "playlist_name": "My SD playlist",
   "path_summary": "one or two sentences",
   "order": [{"video_id": "i7twT3x5yv8", "reason": "why here"}],
   "unplaced": [{"video_id": "U-G-mSd4KAE", "reason": "why it is not in the path"}],
@@ -35,12 +46,13 @@ Result (only when status = done):
                    "search_query": "...", "candidates": [{"id": "11chars", "title": "", "channel": "", "duration_sec": 656, "url": "https://www.youtube.com/watch?v=..."}]}],
   "video_topics": {"videoId": {"level": "beginner"|"intermediate"|"advanced", "summary": "...", "topics": ["name", "..."]}},
   "checks": ["human readable verification notes"],
-  "stats": {"topics_claimed": 25, "topics_grounded": 22, "videos_readded_to_order": 0, "areas_downgraded_to_missing": 0, "suggestions": 3, "candidates_found": 6}
+  "stats": {"topics_claimed": 25, "topics_grounded": 22, "videos_readded_to_order": 0, "areas_downgraded_to_missing": 0, "suggestions": 3, "candidates_found": 6,
+            "videos_without_transcript": 1, "videos_with_notes": 2}
 }
 ```
 Rules the code (not the model) enforces: every playlist video appears exactly once in `order` or `unplaced`;
-a "covered" area must cite real playlist videos (else downgraded to "missing"); topic evidence quotes must exist in the transcript
-(unsupported topics are dropped); candidates are real YouTube search results, 120-1500 s long, not already in the playlist.
+a "covered" area must cite real playlist videos (else downgraded to "missing"); topic evidence quotes must exist in the transcript excerpt or be
+exactly one heading or glossary term of the video's finished notes (unsupported topics are dropped); candidates are real YouTube search results, 120-1500 s long, not already in the playlist.
 `Usage`: `{"calls": n, "total_tokens": n, "wall_seconds": x, "api_seconds": x, "waiting_seconds": x}` (burn ledger, per run).
 Jobs live in memory (like notes jobs); finished jobs are pruned like the existing ones.
 

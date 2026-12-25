@@ -5,7 +5,7 @@ instead of rejecting.  It only raises ``ValueError`` when nothing usable is left
 (no sections at all).
 
 Decisions worth knowing (all deterministic, no network):
-* Section numbers are always re-assigned 2, 3, 4 ... (page 1 is the cover).
+* Section numbers are always re-assigned 1, 2, 3 ... (the cover is not numbered).
 * ``cover.toc`` and every section's ``next`` line are always rebuilt from the
   final section list, so they can never drift from what the LLM wrote
   (sections may be dropped/merged during coercion).
@@ -689,7 +689,7 @@ def validate_notes(
     recap_title = _line(recap_raw.get("title"), 80) or DEFAULT_RECAP_TITLE
 
     for i, sec in enumerate(sections):
-        sec["number"] = i + 2  # page 1 is the cover
+        sec["number"] = i + 1  # the cover is not a numbered section
     for i, sec in enumerate(sections):
         if i + 1 < len(sections):
             nxt = sections[i + 1]

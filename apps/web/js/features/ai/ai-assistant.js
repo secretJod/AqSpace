@@ -6,11 +6,15 @@
      that open the lecture at the cited time. A 409 {code:"ai_key_required"} goes to AQ.aiKeys.handleError,
      which leads to the Settings page and retries once the key is saved. Key setup never lives on this tab.
    Context: the server keeps no notes, so the request carries them: the notes saved in this browser for the
-     chosen playlist (or for every playlist), up to MAX_CONTEXT bytes, as [{videoId, title, notes}]. The
-     user's key travels in the X-AQ-AI-Key header (AQ.aiKeys.forTask).
+     chosen playlist (or for every playlist) as [{videoId, title, notes, playlistId}]. The worker reads at
+     most 20 notes per question, so with more the most relevant ones are sent (assistant-logic.js) and the
+     answer says how many lectures were searched. playlistId lets the API build the citation links. The
+     user's key travels in the X-AQ-AI-Key header (AQ.aiKeys.forTask). No key prompt is shown up front: the
+     server may answer on its own key, so the prompt only appears when a question fails with
+     ai_key_required (or the free daily uses are gone).
    Privacy: the conversation is kept in memory for this page session only. It is never written to storage.
-   Safety: answers come from a model, so they are rendered by a small allow-list renderer (paragraphs, bold,
-     inline code, code blocks, lists) that builds DOM nodes with textContent. No innerHTML anywhere.
+   Safety: answers come from a model, so assistant-logic.js parses them into plain data (paragraphs, bold,
+     inline code, code blocks, lists) and this file builds DOM nodes with textContent. No innerHTML anywhere.
    Styles: css/ai-assistant.css. Key flow: js/features/ai/ai-keys.js.
    ===================================================================================================== */
 (function () {
@@ -20,35 +24,59 @@
   var MAX_LEN = 500;
   var MAX_CONTEXT = 1900 * 1024; // the API accepts 2 MB; leave room for the question and the JSON around it
 
-  /* The notes this question may use: [{videoId, title, notes}] for the chosen playlist (or all of them). */
-  function contextFor(playlistId) {
+  /**
+   * The notes this question may use: [{videoId, title, notes, playlistId}] for the chosen playlist (or all of
+   * them), the most relevant MAX_NOTES first, and at most MAX_CONTEXT bytes.
+   * @returns {Promise<{items: Array, total: number}>} total = lectures with notes in the scope.
+   */
+  function contextFor(playlistId, question) {
     var S = AQ.store,
-      N = AQ.notesJobs;
-    if (!S || !N || typeof N.local !== "function") return Promise.resolve([]);
-    var titles = {};
+      N = AQ.notesJobs,
+      L = AQ.assistantLogic;
+    if (!S || !N || typeof N.local !== "function") return Promise.resolve({ items: [], total: 0 });
+    var owner = {}; // videoId -> {title, playlistId}: the first playlist in the scope that holds it
     var lists = playlistId ? [S.get(playlistId)].filter(Boolean) : S.all();
     lists.forEach(function (p) {
       p.videos.forEach(function (v) {
-        if (!titles[v.id]) titles[v.id] = v.title;
+        if (!owner[v.id]) owner[v.id] = { title: v.title, playlistId: p.id };
       });
     });
     var ids = (N.readyIds ? N.readyIds() : []).filter(function (id) {
-      return !!titles[id];
+      return !!owner[id];
     });
     return Promise.all(ids.map(N.local)).then(function (recs) {
+      var all = [];
+      recs.forEach(function (rec) {
+        if (!rec || !rec.notes || !owner[rec.videoId]) return;
+        var o = owner[rec.videoId];
+        all.push({ videoId: rec.videoId, title: o.title, notes: rec.notes, playlistId: o.playlistId });
+      });
+      var picked = L ? L.pickRelevant(question, all, L.MAX_NOTES).picked : all.slice(0, 20);
       var out = [],
         size = 0;
-      recs.forEach(function (rec) {
-        if (!rec || !rec.notes) return;
-        var item = { videoId: rec.videoId, title: titles[rec.videoId], notes: rec.notes };
+      picked.forEach(function (item) {
         var n = JSON.stringify(item).length;
-        if (size + n > MAX_CONTEXT) return; // too much: the first lectures in the playlist win
+        if (size + n > MAX_CONTEXT) return; // too much: the most relevant lectures win
         size += n;
         out.push(item);
       });
-      return out;
+      return { items: out, total: all.length };
     });
   }
+
+  /** Where a lecture lives now: "#/playlist/<id>/notes/<videoId>?t=<sec>", or null when no playlist has it. */
+  function localLink(videoId, startSec) {
+    var lists = AQ.store && AQ.store.all ? AQ.store.all() : [];
+    for (var i = 0; i < lists.length; i++) {
+      var has = (lists[i].videos || []).some(function (v) {
+        return v.id === videoId;
+      });
+      if (has)
+        return "#/playlist/" + lists[i].id + "/notes/" + videoId + "?t=" + Math.max(0, Math.floor(+startSec || 0));
+    }
+    return null;
+  }
+
   var conversation = []; // [{question, scopeLabel, state:"loading"|"done"|"error", res?, error?}], session only
   var scope = ""; // playlist id, "" = all notes
   var redraw = null; // draw() of the mounted screen, so answers that arrive after leaving and coming back still show
@@ -71,98 +99,61 @@
   }
 
   // ===== 1. safe markdown =====
-  /** Appends inline text with **bold** and `code` to `parent`. Everything else stays plain text. */
-  function inline(parent, text) {
-    var re = /(\*\*([^*]+)\*\*|`([^`]+)`)/g;
-    var last = 0,
-      m;
-    while ((m = re.exec(text))) {
-      if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
-      parent.appendChild(m[2] != null ? el("strong", null, m[2]) : el("code", null, m[3]));
-      last = re.lastIndex;
-    }
-    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+  function appendRuns(parent, runs) {
+    runs.forEach(function (r) {
+      if (r.type === "strong") parent.appendChild(el("strong", null, r.text));
+      else if (r.type === "code") parent.appendChild(el("code", null, r.text));
+      else parent.appendChild(document.createTextNode(r.text));
+    });
   }
 
   /**
-   * Renders a short markdown answer into a fragment. Supported: paragraphs, "- "/"* " and "1. " lists,
-   * ``` code blocks, **bold** and `code`. Headings ("# x") become bold paragraphs. Links stay plain text.
+   * Renders a short markdown answer into a fragment, from the blocks AQ.assistantLogic.parseMarkdown finds.
+   * Headings become bold paragraphs; links stay plain text. Every node is built with textContent.
    */
   function renderMarkdown(md) {
     var frag = document.createDocumentFragment();
-    var lines = String(md || "")
-      .replace(/\r\n?/g, "\n")
-      .split("\n");
-    var para = [],
-      list = null,
-      code = null;
-    function flushPara() {
-      if (!para.length) return;
-      var p = el("p");
-      inline(p, para.join(" "));
-      frag.appendChild(p);
-      para = [];
-    }
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i];
-      if (code) {
-        if (/^\s*```/.test(line)) {
-          code = null;
-        } else {
-          code.textContent += (code.textContent ? "\n" : "") + line;
-        }
-        continue;
-      }
-      if (/^\s*```/.test(line)) {
-        flushPara();
-        list = null;
-        var pre = el("pre");
-        code = el("code");
+    AQ.assistantLogic.parseMarkdown(md).forEach(function (b) {
+      if (b.type === "code") {
+        var pre = el("pre", "aia-code");
+        var code = el("code", null, b.text);
+        if (b.lang) pre.setAttribute("data-lang", b.lang);
         pre.appendChild(code);
         frag.appendChild(pre);
-        continue;
+      } else if (b.type === "ul" || b.type === "ol") {
+        var list = el(b.type);
+        b.items.forEach(function (runs) {
+          var li = el("li");
+          appendRuns(li, runs);
+          list.appendChild(li);
+        });
+        frag.appendChild(list);
+      } else {
+        var p = el("p");
+        if (b.type === "h") {
+          var strong = el("strong");
+          appendRuns(strong, b.runs);
+          p.appendChild(strong);
+        } else appendRuns(p, b.runs);
+        frag.appendChild(p);
       }
-      var ul = /^\s*[-*]\s+(.*)$/.exec(line),
-        ol = /^\s*\d+[.)]\s+(.*)$/.exec(line);
-      if (ul || ol) {
-        flushPara();
-        var tag = ul ? "ul" : "ol";
-        if (!list || list.tagName.toLowerCase() !== tag) {
-          list = el(tag);
-          frag.appendChild(list);
-        }
-        var li = el("li");
-        inline(li, (ul || ol)[1]);
-        list.appendChild(li);
-        continue;
-      }
-      list = null;
-      if (!line.trim()) {
-        flushPara();
-        continue;
-      }
-      var h = /^\s*#{1,6}\s+(.*)$/.exec(line);
-      if (h) {
-        flushPara();
-        var hp = el("p");
-        hp.appendChild(el("strong", null, h[1]));
-        frag.appendChild(hp);
-        continue;
-      }
-      para.push(line.trim());
-    }
-    flushPara();
+    });
     return frag;
   }
 
   // ===== 2. one exchange =====
   // Citations link inside the app (#/playlist/<id>/notes/<videoId>?t=<sec>), which opens the notes and plays
   // the lecture from that second. Anything else is ignored, so a model can never inject a link.
-  var CITE_RE = /^#\/playlist\/[a-z0-9-]{1,48}\/notes\/[A-Za-z0-9_-]{11}(?:\?t=\d{1,6})?$/;
+  var CITE_RE = /^#\/playlist\/[A-Za-z0-9_-]{1,64}\/notes\/[A-Za-z0-9_-]{11}(?:\?t=\d{1,6})?$/;
 
   function citationChip(c) {
     var label = [c.title, c.heading, c.startSec != null ? clock(c.startSec) : null].filter(Boolean).join(" · ");
     var href = typeof c.url === "string" && CITE_RE.test(c.url) ? c.url : null;
+    // No link from the server (older notes or a moved lecture): link it where it lives now, if anywhere.
+    if (!href && typeof c.videoId === "string") {
+      var local = localLink(c.videoId, c.startSec);
+      href = local && CITE_RE.test(local) ? local : null;
+    }
     var chip = el(href ? "a" : "span", "aia-chip", label || "Lecture");
     if (href) {
       chip.href = href;
@@ -174,6 +165,7 @@
   function errorText(r) {
     if (!r) return "Could not reach the server. Check your connection and try again.";
     var j = r.json || {};
+    if (AQ.quota && AQ.quota.isExhausted(r.status, j)) return AQ.quota.exhaustedText(j);
     if (r.status === 409) return "Connect your AI key in Settings to ask questions.";
     if (r.status === 429) return "Too many questions right now. Wait a moment and try again.";
     if (r.status === 502) return "The notes service is offline right now. Try again in a little while.";
@@ -210,6 +202,22 @@
       } else {
         a.appendChild(renderMarkdown(res.answer));
       }
+      if (t.searched && t.searched.total > t.searched.sent)
+        a.appendChild(
+          el(
+            "p",
+            "aia-muted aia-searched",
+            "Searched the " + t.searched.sent + " most relevant of your " + t.searched.total + " lectures with notes."
+          )
+        );
+      else if (t.searched && t.searched.sent)
+        a.appendChild(
+          el(
+            "p",
+            "aia-muted aia-searched",
+            "Searched " + t.searched.sent + (t.searched.sent === 1 ? " lecture." : " lectures.")
+          )
+        );
       var cites = Array.isArray(res.citations) ? res.citations : [];
       if (cites.length) {
         var box = el("div", "aia-cites");
@@ -237,9 +245,8 @@
     var h1 = el("h1", "aia__title", "AI assistant");
     h1.id = "aia-title";
     head.appendChild(h1);
-    head.appendChild(el("p", "aia__privacy", "Questions are answered from your own notes with your own key."));
+    head.appendChild(el("p", "aia__privacy", "Questions are answered from your own notes."));
     page.appendChild(head);
-    if (AQ.aiKeys && AQ.aiKeys.mountKeyHint) AQ.aiKeys.mountKeyHint(page, "assistant");
 
     var log = el("ol", "aia__log");
     log.setAttribute("aria-live", "polite");
@@ -338,9 +345,10 @@
         AQ.aiKeys && AQ.aiKeys.forTask
           ? AQ.aiKeys.forTask("assistant")
           : Promise.resolve({ provider: null, headers: {} });
-      Promise.all([keys, contextFor(t.playlistId)])
+      Promise.all([keys, contextFor(t.playlistId, t.question)])
         .then(function (rs) {
-          var body = { question: t.question, context: rs[1] };
+          t.searched = { sent: rs[1].items.length, total: rs[1].total };
+          var body = { question: t.question, context: rs[1].items };
           if (rs[0].provider) body.provider = rs[0].provider;
           return AQ.api.request("POST", "/api/v1/ai/ask", body, { timeout: 90000, headers: rs[0].headers });
         })
@@ -352,6 +360,7 @@
             } else {
               t.state = "error";
               t.error = errorText(r);
+              if (AQ.aiKeys && AQ.aiKeys.handleQuota) AQ.aiKeys.handleQuota(r.json);
               if (r.status === 409 && AQ.aiKeys && AQ.aiKeys.handleError) {
                 AQ.aiKeys.handleError(r.json, function () {
                   ask(t);
