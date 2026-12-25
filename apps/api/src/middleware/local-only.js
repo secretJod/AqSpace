@@ -3,7 +3,7 @@
    What:  hostGuard refuses requests whose Host header is not localhost or one of our own public names
           (PUBLIC_HOSTS), which guards against DNS rebinding.
           cors answers CORS only for local origins (plus TUNNEL_ORIGINS) and refuses state-changing requests from others.
-          viaProxy() spots requests that came through the Cloudflare tunnel (or any reverse proxy);
+          viaProxy() spots requests that came through a tunnel or reverse proxy;
           localOnly hides /dev from them (plain 404) and from any non-loopback Origin.
    How it fits: hostGuard + cors run in app.js right after the request logger; localOnly guards /dev;
           viaProxy is shared with middleware/rate-limit.js.
@@ -103,7 +103,7 @@ export function cors(req, res, next) {
 // 3. Tunnel / proxy detection and the /dev guard
 // ---------------------------------------------------------------------------
 
-/** Proxy headers that mark a request as having come through the Cloudflare tunnel (or any other reverse proxy). */
+/** Proxy headers that mark a request as having come through a tunnel or reverse proxy. */
 const PROXY_HEADERS = [
   "cdn-loop",
   "cf-connecting-ip",
@@ -122,7 +122,7 @@ const PROXY_HEADERS = [
 ];
 
 /**
- * True when the request carries any reverse-proxy header, i.e. it came through the Cloudflare tunnel.
+ * True when the request carries any reverse-proxy header, i.e. it came through a tunnel or reverse proxy.
  * Shared by localOnly and clientKey (middleware/rate-limit.js).
  *
  * @param {import("express").Request} req
