@@ -300,9 +300,9 @@ window.AQ = window.AQ || {};
         return LOCAL_STORES.indexOf(store) < 0;
       })
       .map(function (store) {
-      changed.push(store);
-      return own(AQ.db.del(store, result.del[store], true));
-    });
+        changed.push(store);
+        return own(AQ.db.del(store, result.del[store], true));
+      });
     return own(AQ.db.writeAll(data))
       .then(function () {
         return Promise.all(dels);

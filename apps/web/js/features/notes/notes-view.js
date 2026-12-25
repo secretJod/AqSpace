@@ -369,6 +369,7 @@
           parent.appendChild(d);
         } else if (b.type === "code") {
           var pre = el("pre", "nview__doc-code");
+          pre.tabIndex = 0; // reachable by keyboard so long lines can be scrolled
           pre.appendChild(el("code", null, String(b.code || "")));
           parent.appendChild(pre);
         } else if (b.type === "table") {
