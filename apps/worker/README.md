@@ -19,7 +19,11 @@ only caller. The same engine can also be used from the command line or as a Pyth
 2. **Notes** (`notes_engine/llm.py`): an AI provider writes the notes. Short lectures take one call;
    long ones use map-reduce (digest each slice, compose sections, write cover / glossary / recap).
    `notes_schema.validate_notes` turns whatever the model returns into valid Notes JSON.
-3. **Rendering** (`notes_engine/render/`): Notes JSON becomes one self-contained HTML page, and
+3. **Assistant** (`notes_engine/assistant.py`): answers a question from the notes the API sends
+   inline. Passages are ranked by BM25 fused with Gemini embedding similarity (weighted reciprocal
+   rank fusion; `notes_engine/embeddings.py`), so a question in other words still finds its section.
+   Without a Gemini key it ranks with BM25 alone. `tools/rag_eval` measures retrieval quality.
+4. **Rendering** (`notes_engine/render/`): Notes JSON becomes one self-contained HTML page, and
    headless Chrome/Chromium/Edge prints it as an A4 PDF.
 
 Each request runs as a background job (two at a time). Its files are written to
@@ -177,6 +181,9 @@ Keys go in `backend/.env` (loaded at start; a key typed in a request wins for `/
 | `LNAI_BROWSER` | first browser found | browser used to print the PDF |
 | `LNA_PORT` | `5055` | server port (always bound to 127.0.0.1) |
 | `LNA_TMP_DIR` | `backend/.tmp` | scratch files (audio, browser profiles) |
+| `LANGSMITH_API_KEY` | | turns on LangSmith tracing of every AI call (with `LANGSMITH_TRACING=true`) |
+| `LANGSMITH_TRACING` | | `true` to send traces; anything else keeps tracing off |
+| `LANGSMITH_PROJECT` | `aqspace` | LangSmith project the runs are filed under |
 | `LNA_OFFLINE` | | `1` in tests: no live network test, no local server probe |
 
 ## Providers and fallback
@@ -259,6 +266,11 @@ Say the type is `quote` (`{"type": "quote", "text": str, "by": str}`).
 - Keys live in memory for one job, go only into request headers, and are scrubbed from every error
   message and log line. Responses never contain a key; `/api/providers` reports only whether one exists.
 - The transcript is sent to the provider that writes the notes; read their data policy.
+- For the assistant, passages and the question are embedded with Gemini (the user's Gemini key, or
+  the server's for other providers). Passage vectors are cached under `LNA_CACHE_DIR/embedding`
+  (at most 20,000 files); questions are never written to disk.
+- With LangSmith tracing on, full prompts, passages and answers are sent to LangSmith; keys are
+  scrubbed from every traced value and never put in metadata.
 - The notes preview is served with a CSP that allows exactly the hashes of the scripts the
   renderer wrote; every other response carries `nosniff`, framing and CSP headers.
 
