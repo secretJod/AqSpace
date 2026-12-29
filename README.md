@@ -9,7 +9,13 @@
 
 AQspace turns YouTube lectures into hand-drawn "field notebook" study notes, as a web page and a PDF. Paste a video or a playlist, watch it inside the app, and read the notes beside the video. Notes are written by Google Gemini by default, with automatic fallback to other providers when it is unavailable.
 
-<!-- Screenshot: add one here when the UI is final, e.g. docs/images/app.png -->
+## Demo
+
+![AQspace demo: import a playlist, read the notes beside the video, ask the AI assistant, jump to the cited moment](docs/demo/aqspace-demo.gif)
+
+A real run of the app: import a YouTube playlist, open the notes for a lecture, ask the assistant a question about it, and follow its citation to the exact moment in the video. Then the dashboard and the Settings page where you add your own AI keys. [Watch the full-quality video (MP4)](docs/demo/aqspace-demo.mp4).
+
+In this recording the notes were already in the cache, so they appear at once. Notes for a new video usually take a few minutes.
 
 **Live app: https://aqspace.karanupadhyay1220.workers.dev** (sign in with Google; every account gets its own private workspace).
 
