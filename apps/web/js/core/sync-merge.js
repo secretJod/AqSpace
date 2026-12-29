@@ -6,7 +6,8 @@
      merge two such documents record by record:
 
        one record, two copies     the newer one wins (playlists/progress/aiKeys: updatedAt, notes: savedAt,
-                                  settings: the time this browser first saw the current value)
+                                  sticky notes and goals: updated, settings: the time this browser
+                                  first saw the current value)
        a record and a tombstone   the tombstone wins when it is at least as new as the record, so a record
                                   edited after it was deleted somewhere else comes back
        tombstones                 kept for TOMBSTONE_DAYS, then dropped (a device that has been offline
@@ -43,10 +44,21 @@
       time: field("savedAt")
     },
     aiKeys: { key: field("provider"), time: field("updatedAt") },
-    settings: { key: field("name"), time: field("updatedAt") }
+    settings: { key: field("name"), time: field("updatedAt") },
+    // The sticky board and goals live in localStorage; drive-sync.js reads and writes them through their
+    // own modules. Goals saved before they carried `updated` fall back to their creation time.
+    sticky: { key: field("id"), time: field("updated") },
+    goals: {
+      key: field("id"),
+      time: function (r) {
+        return r.updated || r.created;
+      }
+    }
   };
   /* Stores that leave tombstones when a record is deleted (settings are only ever overwritten). */
-  var TOMBSTONE_STORES = ["playlists", "progress", "notes", "aiKeys"];
+  var TOMBSTONE_STORES = ["playlists", "progress", "notes", "aiKeys", "sticky", "goals"];
+  /* Stores every sync document carries (aiKeys only when the user syncs them). */
+  var DOC_STORES = ["playlists", "progress", "notes", "sticky", "goals"];
 
   function field(name) {
     return function (r) {
@@ -145,11 +157,13 @@
 
   /**
    * The sync document for this browser's data.
-   * @param {{playlists: Array, progress: Array, notes: Array, aiKeys?: Array, settings: Array}} data Records
-   *   from IndexedDB; settings are {name, value, updatedAt}. aiKeys only when the user syncs them.
+   * @param {{playlists: Array, progress: Array, notes: Array, sticky?: Array, goals?: Array, aiKeys?: Array,
+   *   settings: Array}} data Records from IndexedDB, plus sticky notes and goals from their modules;
+   *   settings are {name, value, updatedAt}. aiKeys only when the user syncs them.
    * @param {Array<{store: string, key: string, deletedAt: number}>} tombstones Deletions not yet expired.
    * @param {{account: string, now: number}} meta
-   * @returns {object} {schema, version, account, updatedAt, playlists, progress, notes, settings, tombstones,
+   * @returns {object} {schema, version, account, updatedAt, playlists, progress, notes, sticky, goals,
+   *   settings, tombstones,
    *   aiKeys?}
    */
   function buildDoc(data, tombstones, meta) {
@@ -165,6 +179,8 @@
       playlists: (data.playlists || []).slice(),
       progress: (data.progress || []).slice(),
       notes: (data.notes || []).map(noteForDrive),
+      sticky: (data.sticky || []).slice(),
+      goals: (data.goals || []).slice(),
       settings: settings,
       tombstones: (tombstones || []).slice()
     };
@@ -258,7 +274,7 @@
     var now = opts.now;
     var keyMode = opts.keys || "keep";
     if (!isDoc(remote)) remote = null;
-    var stores = ["playlists", "progress", "notes", "settings"];
+    var stores = DOC_STORES.concat(["settings"]);
     if (keyMode === "sync") stores.push("aiKeys");
     var minTime = now - TOMBSTONE_DAYS * DAY_MS;
     var tombs = tombstoneMap([local.tombstones, remote && remote.tombstones], minTime);
@@ -313,7 +329,8 @@
   }
 
   /**
-   * Tombstones for records that were in `before` and are gone from `after`.
+   * Tombstones for records that were in `before` and are gone from `after`. A store missing from `after`
+   * was not read this time, so nothing in it counts as deleted.
    * @param {Object<string, Array<string>>} before store -> sync keys seen last time
    * @param {Object<string, Array<string>>} after store -> sync keys now
    * @param {number} now
@@ -322,7 +339,7 @@
   function deletions(before, after, now) {
     var out = [];
     Object.keys(before || {}).forEach(function (store) {
-      if (TOMBSTONE_STORES.indexOf(store) < 0) return;
+      if (TOMBSTONE_STORES.indexOf(store) < 0 || !after || !Array.isArray(after[store])) return;
       var still = new Set((after && after[store]) || []);
       (before[store] || []).forEach(function (k) {
         if (!still.has(k)) out.push({ store: store, key: k, deletedAt: now });
@@ -347,6 +364,7 @@
     SCHEMA: SCHEMA,
     VERSION: VERSION,
     TOMBSTONE_DAYS: TOMBSTONE_DAYS,
+    DOC_STORES: DOC_STORES,
     toMs: toMs,
     stable: stable,
     buildDoc: buildDoc,

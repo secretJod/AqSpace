@@ -71,3 +71,35 @@ test("parseMarkdown never turns markup into anything but text", () => {
   const b = L.parseMarkdown("<img src=x onerror=alert(1)> [link](http://x)");
   assert.deepEqual(b, [{ type: "p", runs: [{ type: "text", text: "<img src=x onerror=alert(1)> [link](http://x)" }] }]);
 });
+
+test("inline code that starts with a language word becomes a code block with that language", () => {
+  const b = L.parseMarkdown("Try this: ``python guess_count = 0 while guess_count < 3: guess_count += 1`` and run it.");
+  assert.deepEqual(
+    b.map((x) => x.type),
+    ["p", "code", "p"]
+  );
+  assert.equal(b[1].lang, "python");
+  assert.equal(b[1].text, "guess_count = 0 while guess_count < 3: guess_count += 1");
+  assert.deepEqual(b[0].runs, [{ type: "text", text: "Try this: " }]);
+});
+
+test("long statement-like inline code becomes a block, short code and plain words stay inline", () => {
+  const long = "for (let i = 0; i < items.length; i++) { total += items[i].price * items[i].qty; }";
+  assert.deepEqual(L.inlineCodeBlock(long), { lang: "", text: long });
+  assert.equal(L.inlineCodeBlock("x = 1"), null);
+  assert.equal(L.inlineCodeBlock("python"), null);
+  assert.equal(L.inlineCodeBlock("python is a language"), null);
+  assert.equal(L.inlineCodeBlock("go"), null);
+  assert.deepEqual(L.inlineCodeBlock("js let a = [1, 2]"), { lang: "js", text: "let a = [1, 2]" });
+
+  const b = L.parseMarkdown("Call `len(x)` here.");
+  assert.deepEqual(
+    b.map((x) => x.type),
+    ["p"]
+  );
+});
+
+test("a lifted code block keeps markup as plain text", () => {
+  const b = L.parseMarkdown("`html <img src=x onerror=alert(1)>`");
+  assert.deepEqual(b, [{ type: "code", lang: "html", text: "<img src=x onerror=alert(1)>" }]);
+});

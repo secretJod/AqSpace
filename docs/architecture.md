@@ -17,7 +17,7 @@ The system is three apps in one repository:
 ```
   browser (apps/web)
      |
-     |  https: production via workers.dev -> zrok reserved share;
+     |  https: production via workers.dev -> Cloudflare quick tunnel (a zrok reserved share is prepared, not live);
      |         local dev, optional: Cloudflare quick tunnel (docker compose --profile tunnel)
      v
   api  127.0.0.1:5180  ----------------------------->  SQLite  apps/api/data/aq.db
@@ -39,9 +39,9 @@ For local development, the optional `tunnel` service joins the same namespace an
 `trycloudflare.com` address to port 5180.
 
 In production (`deploy/docker-compose.prod.yml`) the same two containers run on a self-hosted server. Visitors open
-the public `workers.dev` address; a Cloudflare Worker forwards each request to a zrok reserved share with a fixed
-name, and a zrok agent on the server passes it to the API on loopback. zrok keeps the visitor's `Host` header, so the
-API accepts the exact names listed in `PUBLIC_HOSTS`. Deploys run from GitHub Actions on a self-hosted runner, with a
+the public `workers.dev` address; a Cloudflare Worker forwards each request to a Cloudflare quick tunnel, which passes
+it to the API on loopback. A zrok reserved share with a fixed name is prepared as the replacement but is not live yet;
+because zrok keeps the visitor's `Host` header, the API already accepts the exact names listed in `PUBLIC_HOSTS`. Deploys run from GitHub Actions on a self-hosted runner, with a
 health check and automatic rollback; see [`deploy/README.md`](../deploy/README.md).
 
 ## Main flows
@@ -98,13 +98,13 @@ Everything stays inside the repository and is git-ignored. `scripts/nuke.sh` rem
 
 | Path | What is there |
 |---|---|
-| `apps/api/data/aq.db` | The SQLite database (WAL mode): users, sessions, playlists, videos, watch progress, notes job records, smart runs. Migrations are in `apps/api/sql/`. |
+| `apps/api/data/aq.db` | The SQLite database (WAL mode): accounts (with the sign-up cap and waitlist), sessions, and per-user token buckets for the server AI key (`server_quota`, migration 010). Older playlist and progress tables are kept only until a later migration removes them. Migrations are in `apps/api/sql/`. |
 | `apps/api/data/devlogs/` | History of the local developer tracker (`/dev`), pruned after 14 days. |
 | `apps/worker/backend/output/` | One folder per notes job (`notes.json`, `notes.html`, `notes.pdf`, kept 24 hours), plus `cache/` (transcripts and accepted model answers), `checkpoints/` (kept 7 days) and `_cache/` (speech-to-text work). |
 | `.data/` | Other runtime data, such as database backups from `scripts/backup-db.sh` (`.data/backups`). |
 | `.tools/whisper-models/` | The downloaded Whisper model. |
 
-The browser's `localStorage` is a cache. The API is the source of truth whenever it is reachable.
+Playlists, watch progress, notes and settings live in the browser (IndexedDB, one store per account) and sync to the user's own Google Drive app-data folder. User AI keys never leave the browser. The server keeps no copy of this data.
 
 ## Security model
 

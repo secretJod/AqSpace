@@ -18,6 +18,7 @@
 (function () {
   "use strict";
   var el = AQ.util.el;
+  var safeRadius = AQ.chartGeometry.safeRadius; // canvas arc() throws on a negative radius
 
   // ===== 1. Theme =====
   // Colours were checked with a colour-blindness validator on the #0e0e0e panel background.
@@ -162,7 +163,7 @@
     var cache = {};
     return function (ctx) {
       var area = ctx.chart.chartArea;
-      if (!area) return color;
+      if (!area || !Number.isFinite(area.top) || !Number.isFinite(area.bottom)) return color;
       var key = area.top + ":" + area.bottom;
       if (!cache[key]) {
         var g = ctx.chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
@@ -455,6 +456,7 @@
         x = arc.x,
         y = arc.y,
         r = arc.innerRadius || 40;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
       ctx.save();
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -480,8 +482,10 @@
       var ctx = chart.ctx,
         x = arc.x,
         y = arc.y,
-        R = arc.outerRadius,
-        ri = arc.innerRadius;
+        R = safeRadius(arc.outerRadius),
+        ri = safeRadius(arc.innerRadius);
+      // A chart area this small (narrow card, still laying out) has no room for a bezel.
+      if (!Number.isFinite(x) || !Number.isFinite(y) || R <= 0) return;
       ctx.save();
       for (var i = 0; i < 100; i++) {
         var a = (i / 100) * Math.PI * 2 - Math.PI / 2,
@@ -496,9 +500,12 @@
         ctx.stroke();
       }
       ctx.strokeStyle = "rgba(138,155,176,.25)";
-      ctx.beginPath();
-      ctx.arc(x, y, ri - 5, 0, Math.PI * 2);
-      ctx.stroke();
+      var guide = safeRadius(ri, 5);
+      if (guide > 0) {
+        ctx.beginPath();
+        ctx.arc(x, y, guide, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.restore();
     }
   };

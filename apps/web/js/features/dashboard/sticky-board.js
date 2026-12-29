@@ -3,7 +3,8 @@
      The Sticky board: small coloured notes the learner pins on the dashboard ("revise chapter 3",
      "ask about backprop"...). Two parts in one file:
        - data:  AQ.sticky        -> list / get / add / update / remove / subscribe, saved in this
-                                    browser's localStorage under `aq.sticky.v1` (never sent to the server)
+                                    browser's localStorage under `aq.sticky.v1` and copied to the
+                                    user's Google Drive when Drive sync is on (core/drive-sync.js)
        - views: AQ.stickyBoard   -> compact(container, opts) for the dashboard card,
                                     full(container, opts) for the expanded board with the note editor
 
@@ -204,7 +205,39 @@ window.AQ = window.AQ || {};
     });
   });
 
+  /**
+   * Every stored note, for Google Drive sync (drive-sync.js).
+   * @returns {Object[]} copies of the notes
+   */
+  function syncRecords() {
+    return load().map(function (n) {
+      return Object.assign({}, n);
+    });
+  }
+  /**
+   * Applies the result of a Drive sync merge: writes notes from Drive and removes deleted ones.
+   * @param {Object[]} put notes to add or replace (checked like any stored note)
+   * @param {string[]} del ids to remove
+   * @returns {void}
+   */
+  function applySync(put, del) {
+    load();
+    var gone = new Set(del || []);
+    var byId = new Map();
+    memory.forEach(function (n) {
+      if (!gone.has(n.id)) byId.set(n.id, n);
+    });
+    (put || []).forEach(function (raw) {
+      var n = raw && raw.id ? clean(raw) : null;
+      if (n) byId.set(n.id, n);
+    });
+    memory = Array.from(byId.values()).slice(0, MAX_NOTES);
+    save();
+  }
+
   AQ.sticky = {
+    syncRecords: syncRecords,
+    applySync: applySync,
     list: list,
     get: get,
     add: add,

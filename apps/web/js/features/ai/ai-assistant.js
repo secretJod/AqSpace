@@ -118,6 +118,7 @@
         var pre = el("pre", "aia-code");
         var code = el("code", null, b.text);
         if (b.lang) pre.setAttribute("data-lang", b.lang);
+        pre.tabIndex = 0; // long lines scroll sideways, so keyboard users must be able to focus and scroll it
         pre.appendChild(code);
         frag.appendChild(pre);
       } else if (b.type === "ul" || b.type === "ol") {
