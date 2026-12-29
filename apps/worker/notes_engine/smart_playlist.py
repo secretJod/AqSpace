@@ -41,6 +41,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 from . import ingest
+from .ai import tracing
 from .ai.key_safety import clean_api_key
 from .llm import PROVIDERS, LLMError, _BadJSON, _Client, _OutputTruncated
 
@@ -607,6 +608,42 @@ def analyze(
     work_dir: str | None = None,
     notes_for: Callable[[str], dict | None] | None = None,
 ) -> dict:
+    """Arrange a playlist (see ``_analyze``); one traced parent run when LangSmith is on."""
+    with tracing.span(
+        "smart_arrange",
+        inputs={"goal": goal, "name": name, "videos": videos},
+        metadata={"provider": provider, "model": model, "task": "smart_arrange"},
+        keys=(api_key or "", groq_key or ""),
+    ) as run:
+        out = _analyze(
+            goal,
+            videos,
+            provider,
+            api_key,
+            model,
+            progress,
+            name=name,
+            groq_key=groq_key,
+            work_dir=work_dir,
+            notes_for=notes_for,
+        )
+        run.end(out)
+        return out
+
+
+def _analyze(
+    goal: str,
+    videos: list[dict],
+    provider: str,
+    api_key: str,
+    model: str | None = None,
+    progress: Progress | None = None,
+    *,
+    name: str | None = None,
+    groq_key: str | None = None,
+    work_dir: str | None = None,
+    notes_for: Callable[[str], dict | None] | None = None,
+) -> dict:
     """Videos [{id,title,channel,duration_sec}] + goal / playlist name -> {"result": Result, "usage": Usage}.
 
     With ``name`` given, ``goal`` is the learner's explicit goal ("" to infer it from the videos) and ``name`` is the
@@ -638,6 +675,8 @@ def analyze(
 
     t0 = time.time()
     client = _Client(provider, key, model)
+    client.task = "smart_arrange"
+    client.trace_parent = tracing.current_parent()
     meter = _Meter(client)
     try:
         _report(progress, "transcripts", 2, "Reading transcripts...")

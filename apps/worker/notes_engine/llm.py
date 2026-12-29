@@ -67,6 +67,7 @@ from typing import Any
 import requests
 
 from . import cache, prompts
+from .ai import tracing
 from .ai.errors import LLMError, _BadJSON, _HTTPStatusError, _OutputTruncated, _TransientError
 from .ai.json_repair import parse_json, salvage_truncated_json
 from .ai.key_safety import clean_api_key, scrub_secrets
@@ -260,6 +261,21 @@ class _Pacer:
 # --------------------------------------------------------------------------- #
 # 4. The HTTP client for one provider + model
 # --------------------------------------------------------------------------- #
+def _usage(data: Any) -> dict:
+    """Token counts from a Gemini or OpenAI-style response, named the same for both."""
+    if not isinstance(data, dict):
+        return {}
+    gm = as_dict(data.get("usageMetadata"))
+    if gm:
+        return {
+            "prompt_tokens": gm.get("promptTokenCount"),
+            "completion_tokens": gm.get("candidatesTokenCount"),
+            "total_tokens": gm.get("totalTokenCount"),
+        }
+    oa = as_dict(data.get("usage"))
+    return {k: oa.get(k) for k in ("prompt_tokens", "completion_tokens", "total_tokens") if k in oa}
+
+
 class _Client:
     def __init__(
         self,
@@ -286,6 +302,9 @@ class _Client:
         self.reasoning_effort = self.profile["reasoning_effort"]  # flips to None if rejected
         self.schema_ok = provider == "gemini"  # Gemini structured output; flips to False if rejected
         self.quota_dead = False  # set once the daily quota is hit
+        self.task = "notes"  # names the traced runs: notes, smart_arrange, assistant
+        self.trace_parent: Any = None  # parent run for calls made on worker threads
+        self.last_usage: dict = {}  # token counts of the latest response, for tracing
 
     # -- request construction (kept separate so tests can assert on it) --
     def build_request(
@@ -488,6 +507,34 @@ class _Client:
         schema: dict | None = None,
         read_timeout: float | None = None,
     ) -> tuple[str, bool]:
+        """Run one completion and return ``(text, truncated)``; traced when LangSmith is on.
+
+        See ``_complete`` for retries and errors.
+        """
+        with tracing.span(
+            f"{self.task}: {self.label}",
+            "llm",
+            inputs={"system": system, "user": user, "max_tokens": max_tokens, "temperature": temperature},
+            metadata={"provider": self.provider, "model": self.model, "task": self.task, "ls_model_name": self.model},
+            keys=(self.key,),
+            parent=self.trace_parent,
+        ) as run:
+            self.last_usage = {}
+            text, truncated = self._complete(system, user, max_tokens, temperature, think, schema, read_timeout)
+            run.add_metadata(**self.last_usage, truncated=truncated)
+            run.end({"output": text})
+            return text, truncated
+
+    def _complete(
+        self,
+        system: str,
+        user: str,
+        max_tokens: int,
+        temperature: float = 0.3,
+        think: bool = False,
+        schema: dict | None = None,
+        read_timeout: float | None = None,
+    ) -> tuple[str, bool]:
         """Run one completion and return ``(text, truncated)``.
 
         Retries without JSON mode, ``reasoning_effort`` or the Gemini schema when the provider
@@ -527,6 +574,7 @@ class _Client:
                         continue
                 raise
             self.pacer.after(est)
+            self.last_usage = _usage(data)
             return self._extract(data)
         raise LLMError(f"{self.label} did not accept the request.")
 
@@ -1223,6 +1271,28 @@ def generate_notes(
     mixed within one video. The provider actually used is in ``meta.model`` (and ``meta.provider``
     / ``meta.fallback_from``).
     """
+    t = transcript if isinstance(transcript, dict) else {}
+    with tracing.span(
+        "notes",
+        inputs={"video_id": t.get("video_id"), "title": t.get("title"), "duration_sec": t.get("duration_sec")},
+        metadata={"provider": provider, "model": model, "task": "notes"},
+        keys=(api_key or "",),
+    ) as run:
+        notes = _generate_with_fallback(transcript, provider, api_key, model, progress, checkpoint_dir, on_sections)
+        run.end({"notes": notes})
+        return notes
+
+
+def _generate_with_fallback(
+    transcript: dict,
+    provider: str,
+    api_key: str | None,
+    model: str | None,
+    progress: Progress | None,
+    checkpoint_dir: str | Path | None,
+    on_sections: Callable[[list], None] | None,
+) -> dict:
+    """``generate_notes`` without the trace: one run, plus one fallback run when enabled."""
     ckdir = checkpoint_dir or default_checkpoint_dir()
     try:
         return _generate_notes(
@@ -1314,6 +1384,7 @@ def _generate_notes(
         profile_name = local_profile_name(local_server_ctx(base, key), force_small=alias_of == "colab")
 
     client = _Client(provider, key, model, base_url=base_url, profile_name=profile_name, cache_writes=cache_writes)
+    client.trace_parent = tracing.current_parent()  # map-reduce chunks run on worker threads
     report = _Reporter(progress, on_sections)
     client.notify = lambda msg: report(report.last, msg)
     meta = _meta_for_prompt(transcript)
