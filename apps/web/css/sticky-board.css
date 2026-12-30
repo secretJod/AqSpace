@@ -1,16 +1,14 @@
 /* =====================================================================================================
    What this file does:
      Styles the Sticky board (js/features/dashboard/sticky-board.js): the paper notes, the compact
-     stack on the dashboard card, the full board and the editor. Section 6 also styles the goals
-     progress list that dashboard.js draws in the expanded Goals card (`gprog`).
+     stack in the dashboard's "Sticky notes" panel, the full board and the editor.
 
    How it fits:
-     Linked from index.html after dashboard.css and goals.css; uses the --hud-* tokens from dashboard.css
-     for the board chrome. The notes themselves are deliberately "real paper" colours so they stand out
-     on the HUD.
+     Linked from index.html before noir.css; the board chrome uses the tokens from tokens.css. The notes
+     themselves are deliberately "real paper" colours so they stand out on the dark page.
 
    Start reading at:
-     section 1 (paper colours), then 3 (the note) and 5 (the editor). Next: css/motion.css.
+     section 1 (paper colours), then 3 (the note) and 4 (the editor). Next: css/noir.css.
    ===================================================================================================== */
 
 /* ===== 1. paper colours (background, darker fold, ink) ===== */
@@ -52,7 +50,7 @@
   gap: 14px;
 }
 .sboard__empty {
-  color: var(--hud-dim, #8b98a8);
+  color: var(--n-ink-2);
   font-size: 13px;
   line-height: 1.5;
   margin: 6px 0;
@@ -77,7 +75,7 @@
     monospace;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--hud-dim, #8b98a8);
+  color: var(--n-ink-2);
 }
 .sboard__new {
   font:
@@ -90,21 +88,21 @@
   padding: 9px 12px;
   border-radius: 2px;
   cursor: pointer;
-  color: var(--hud-cyan, #5fd4ff);
+  color: var(--hue-amber);
   background: transparent;
-  border: 1px solid var(--hud-line-strong, rgba(160, 180, 200, 0.45));
+  border: 1px solid var(--n-line-3);
   transition:
     background 0.15s,
     border-color 0.15s;
 }
 .sboard__new:hover {
   background: rgba(95, 212, 255, 0.08);
-  border-color: var(--hud-cyan, #5fd4ff);
+  border-color: var(--hue-amber);
 }
 .sboard__new--primary {
-  background: var(--hud-cyan, #5fd4ff);
+  background: var(--hue-amber);
   color: #04121c;
-  border-color: var(--hud-cyan, #5fd4ff);
+  border-color: var(--hue-amber);
 }
 .sboard__new--primary:hover {
   background: #8fe2ff;
@@ -119,7 +117,7 @@
   margin: 0;
   font-size: 18px;
   font-weight: 700;
-  color: var(--hud-text, #e6edf5);
+  color: var(--n-ink);
 }
 .sboard--full {
   position: relative;
@@ -168,7 +166,7 @@
   z-index: 1;
 }
 .sticky:focus-visible {
-  outline: 2px solid var(--hud-cyan, #5fd4ff);
+  outline: 2px solid var(--hue-amber);
   outline-offset: 3px;
 }
 /* the push pin */
@@ -237,12 +235,7 @@
   animation: sticky-drop 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-/* ===== 4. card slot on the dashboard ===== */
-.dash__card--board .sboard {
-  margin-top: 4px;
-}
-
-/* ===== 5. the editor: the paper zooms open over the board ===== */
+/* ===== 4. the editor: the paper zooms open over the board ===== */
 .snote-ed {
   position: absolute;
   inset: -8px;
@@ -251,7 +244,6 @@
   place-items: center;
   padding: 16px;
   background: rgba(4, 8, 12, 0.72);
-  backdrop-filter: blur(4px);
   animation: snote-fade 0.2s ease both;
 }
 .snote {
@@ -395,91 +387,7 @@
   color: #8a0f1f;
 }
 
-/* ===== 6. goals progress list (expanded Goals card, dashboard.js) ===== */
-.gprog {
-  list-style: none;
-  margin: 0 0 18px;
-  padding: 0;
-  display: grid;
-  gap: 14px;
-}
-.gprog__top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-}
-.gprog__name {
-  font-weight: 700;
-  color: var(--hud-text, #e6edf5);
-  text-decoration: none;
-}
-a.gprog__name:hover {
-  color: var(--hud-cyan, #5fd4ff);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-a.gprog__name::after {
-  content: " ↗";
-  font-size: 12px;
-  color: var(--hud-cyan, #5fd4ff);
-}
-.gprog__pct {
-  font:
-    700 13px/1 ui-monospace,
-    Consolas,
-    monospace;
-  color: var(--hud-cyan, #5fd4ff);
-}
-.gprog__bar {
-  position: relative;
-  height: 4px;
-  margin: 8px 0 6px;
-  background: var(--hud-line, rgba(138, 155, 176, 0.22));
-}
-.gprog__fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  background: var(--hud-cyan, #5fd4ff);
-  transition: width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.gprog__item.is-behind .gprog__fill {
-  background: var(--hud-amber, #ffb020);
-}
-.gprog__item.is-done .gprog__fill {
-  background: var(--hud-ok, #3ddc84);
-}
-.gprog__meta {
-  font-size: 12px;
-  color: var(--hud-dim, #8b98a8);
-}
-.gprog__status {
-  font:
-    700 10px/1 ui-monospace,
-    Consolas,
-    monospace;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  margin-right: 6px;
-}
-.gprog__item.is-behind .gprog__status {
-  color: var(--hud-amber, #ffb020);
-}
-.gprog__item.is-done .gprog__status {
-  color: var(--hud-ok, #3ddc84);
-}
-.gprog__h {
-  margin: 0 0 10px;
-  font:
-    700 11px/1 ui-monospace,
-    Consolas,
-    monospace;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--hud-dim, #8b98a8);
-}
-
-/* ===== 7. reduced motion =====
+/* ===== 5. reduced motion =====
    Notes keep their resting tilt but never drop in, lift or zoom; the editor opens and closes at once. */
 @media (prefers-reduced-motion: reduce) {
   .sticky,

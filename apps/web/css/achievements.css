@@ -2,10 +2,10 @@
    What this file does:
      Styles the "achievement unlocked" modal (js/features/achievements/achievements.js).
      Sections: 1. overlay + rays  2. dialog  3. medal + entrance  4. shine, wave, idle float
-               5. text reveal + buttons  6. badge glow in the streak panel  7. reduced motion  8. phones
+               5. text reveal + buttons  6. badge glow in the badges panel  7. reduced motion  8. phones
 
    How it fits:
-     Linked from index.html after css/streak.css (section 6 decorates its badges). The JS sets the tier
+     Linked from index.html before noir.css (section 6 decorates the dashboard badges, `.n-medal`). The JS sets the tier
      class (.ach-tier-bronze / silver / gold / legend), --ach-accent and the .is-open / .is-landed /
      .is-closing / .is-calm states; the entrance spin length must match SPIN_MS in achievements.js.
 
@@ -76,9 +76,9 @@
   display: grid;
   justify-items: center;
   text-align: center;
-  color: var(--hud-text, #e6edf5);
+  color: var(--n-ink);
   background: linear-gradient(180deg, rgba(20, 28, 38, 0.82), rgba(9, 13, 18, 0.92));
-  border: 1px solid var(--hud-line-strong, rgba(160, 180, 200, 0.45));
+  border: 1px solid var(--n-line-3);
   border-radius: 4px;
   box-shadow:
     0 30px 80px rgba(0, 0, 0, 0.6),
@@ -117,14 +117,14 @@
   height: 32px;
   border: 0;
   background: transparent;
-  color: var(--hud-dim, #8b98a8);
+  color: var(--n-ink-2);
   font-size: 24px;
   line-height: 1;
   cursor: pointer;
   border-radius: 3px;
 }
 .ach-close:hover {
-  color: var(--hud-text, #e6edf5);
+  color: var(--n-ink);
 }
 .ach-close:focus-visible {
   outline: 2px solid var(--ach-accent);
@@ -319,12 +319,12 @@
   font-size: 30px;
   font-weight: 800;
   letter-spacing: -0.01em;
-  color: var(--hud-text, #e6edf5);
+  color: var(--n-ink);
 }
 .ach-name {
   font-size: 22px;
   font-weight: 700;
-  background: linear-gradient(90deg, var(--hud-text, #e6edf5), var(--ach-accent));
+  background: linear-gradient(90deg, var(--n-ink), var(--ach-accent));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -335,7 +335,7 @@
 } /* no `opacity` here: the reveal animates opacity */
 .ach-date {
   font-size: 12px;
-  color: var(--hud-dim, #8b98a8);
+  color: var(--n-ink-2);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
 }
@@ -357,9 +357,9 @@
     "Segoe UI",
     sans-serif;
   letter-spacing: 0.02em;
-  color: var(--hud-text, #e6edf5);
+  color: var(--n-ink);
   background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--hud-line-strong, rgba(160, 180, 200, 0.45));
+  border: 1px solid var(--n-line-3);
   transition:
     background 0.2s,
     border-color 0.2s,
@@ -385,8 +385,8 @@
   background: var(--ach-accent);
 }
 
-/* ===== 6. glow on the matching badge in the streak panel after closing ===== */
-.stk-badge.ach-glow {
+/* ===== 6. glow on the matching badge in the dashboard badges panel after closing ===== */
+.n-medal.ach-glow {
   animation: ach-badge-glow 2s ease-out;
 }
 @keyframes ach-badge-glow {
@@ -423,7 +423,7 @@
   transition-delay: 0s !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  .stk-badge.ach-glow {
+  .n-medal.ach-glow {
     animation: none;
     box-shadow: 0 0 24px rgba(255, 176, 32, 0.6);
   }

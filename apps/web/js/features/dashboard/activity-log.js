@@ -1,11 +1,11 @@
 /* =====================================================================================================
    What this file does:
      The activity log (`AQ.activity`): a compact list of learning sessions (watched a video, notes
-     finished, playlist created, a review). Every dashboard chart and the goals card read their numbers
-     from here. No DOM code in this file.
+     finished, playlist created, a review). The dashboard panels and the goals read their numbers from
+     here. No DOM code in this file.
 
    How it fits:
-     Loaded after streak.js and before activity-hooks.js / goals.js / hud-metrics.js / dashboard.js.
+     Loaded after streak.js and before activity-hooks.js / goals.js / dashboard.js.
      activity-hooks.js writes sessions with `log()` and `extend()` while the app is used. Readers call
      `minutesByDay`, `minutesByHour`, `weekdayHeat`, `totals`, `count`, `recent` and re-draw from
      `subscribe(fn)`. Each `log()` also calls `AQ.streak.record(kind, 1, {minutes})`, so the activity

@@ -4,7 +4,8 @@
    What this file does:
      Reads the address (#/...), draws the right screen and wires up all the buttons of the playlists
      home and the playlist detail page. Other screens are mounted from their feature files.
-       #/                                  playlists home (section 3)
+       #/ (or empty, or unknown)           the dashboard, where the app opens (core/routes.js)
+       #/playlists                         playlists list (section 3)
        #/playlist/<id>[/notes/<videoId>]   playlist detail, optionally with the notes panel open (section 4)
        #/dashboard                         AQ.dashboardView (features/dashboard/dashboard.js)
        #/settings                          AQ.settingsView (features/settings/settings-view.js), from the profile menu
@@ -392,7 +393,7 @@
         var onDetail = route().name === "playlist";
         S.remove(p.id);
         announce("Playlist deleted");
-        if (onDetail) location.hash = "#/";
+        if (onDetail) location.hash = AQ.routes.PLAYLISTS;
       }
     );
   }
@@ -701,14 +702,14 @@
     box.appendChild(h1);
     box.appendChild(el("p", "muted", "It may have been deleted, or the link is wrong."));
     var a = el("a", "btn btn--white", "Go to your playlists");
-    a.href = "#/";
+    a.href = AQ.routes.PLAYLISTS;
     box.appendChild(a);
     view.appendChild(box);
   }
 
   function backLink() {
     var a = el("a", "backlink");
-    a.href = "#/";
+    a.href = AQ.routes.PLAYLISTS;
     a.appendChild(el("span", null, "←"));
     a.lastChild.setAttribute("aria-hidden", "true");
     a.appendChild(document.createTextNode(" Playlists"));
@@ -1253,14 +1254,10 @@
   }
 
   // ===== 5. router =====
-  // The id patterns match the store's playlist ids and YouTube video ids, so a hand-typed address can
-  // never reach the screens with anything else.
+  // Address parsing lives in core/routes.js; "home" is the playlists list.
   function route() {
-    var h = location.hash || "";
-    var m = /^#\/playlist\/([a-z0-9-]{1,48})(?:\/notes\/([A-Za-z0-9_-]{11}))?\/?(?:\?t=(\d{1,6}))?$/.exec(h);
-    if (m) return { name: "playlist", id: m[1], notes: m[2] || null };
-    var t = /^#\/(dashboard|ai|goals|settings)\/?$/.exec(h);
-    return t ? { name: t[1] } : { name: "home" };
+    var r = AQ.routes.parse(location.hash);
+    return r.name === "playlists" ? { name: "home" } : r;
   }
 
   /* ----- dashboard / AI / goals screens (dashboard.js) + bottom navbar (navbar.js) ----- */
@@ -1294,7 +1291,7 @@
         items: AQ.navbar.DEFAULT_ITEMS,
         active: null,
         onSelect: function (id) {
-          var h = id === "playlists" ? "#/" : /^(dashboard|ai|goals)$/.test(id) ? "#/" + id : null;
+          var h = id === "playlists" ? AQ.routes.PLAYLISTS : /^(dashboard|ai|goals)$/.test(id) ? "#/" + id : null;
           if (!h) return;
           // let the lens glide first; rendering a page (playlist thumbnails) mid-animation causes jank
           clearTimeout(navTimer);

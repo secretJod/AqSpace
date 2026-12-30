@@ -1,0 +1,1137 @@
+/* =====================================================================================================
+   noir.css - the Noir components and the screen finish for the whole app
+
+   What it styles:
+     The page (vignette and grain), the shared components (buttons, switch, inputs, dialog, toasts, tabs,
+     panels, progress bars, chips, empty states, skeletons, help tips) and the Noir finish of every
+     screen: top bar, bottom navbar, playlists, playlist page, player, split view, notes chrome, AI
+     assistant, Settings, profile menu, sign-in, Smart arrange and sticky notes.
+
+   How it fits:
+     Loaded after the feature stylesheets in index.html so its finish wins; reads tokens.css. The
+     dashboard panels build on the `n-` component classes in sections 4 to 9 (panel, hue modifier, big
+     number, meter, ring, week row, legend, help tip, switch). Hue comes from the container's --hue,
+     which each area sets in section 3.
+
+   Depth model:
+     page -> panel (raised: bevel on the top edge, shaded foot) -> well (sunk). Light falls only on
+     interactive things, and only on hover, press or focus. Motion is transform and opacity only.
+
+   Sections:
+     1 page | 2 type | 3 areas | 4 buttons | 5 switch | 6 inputs | 7 panels and n- components |
+     8 progress, ring and week row | 9 chips, help tips, empty, skeleton | 10 dialog and toasts |
+     11 top bar and profile | 12 bottom navbar | 13 screens | 14 sign-in | 15 responsive |
+     16 reduced motion and forced colours
+
+   Read next:
+     tokens.css for the values; js/ui/switch.js for the switch keyboard behaviour.
+   ===================================================================================================== */
+
+/* ===== 1. page: layered black, a static vignette and a faint grain (painted once, never animated) ===== */
+body {
+  background: var(--n-base);
+  color: var(--n-ink);
+  font: 400 15px/1.55 var(--n-sans);
+  font-feature-settings: "ss01", "cv11";
+}
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+body::before {
+  background:
+    radial-gradient(120% 70% at 50% -10%, rgb(255 255 255 / 0.045), transparent 60%),
+    radial-gradient(140% 100% at 50% 50%, transparent 55%, rgb(0 0 0 / 0.55));
+}
+body::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 160px;
+  opacity: 0.6;
+}
+::selection {
+  background: color-mix(in oklab, var(--hue-violet) 40%, transparent);
+  color: var(--n-ink);
+}
+/* Headings that receive focus from code (tabindex="-1") after a route change show no ring. */
+[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--hue);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.skip:focus {
+  background: var(--n-raised-2);
+  color: var(--n-ink);
+  border: 1px solid var(--n-line-2);
+}
+code {
+  font-family: var(--n-mono);
+  background: var(--n-well);
+  border: 1px solid var(--n-line);
+}
+
+/* ===== 2. type: editorial serif headings, Inter Tight body, JetBrains Mono for numbers ===== */
+h1,
+h2,
+h3,
+.empty__title,
+.modal__title {
+  font-family: var(--n-display);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+.n-num,
+.n-mono {
+  font-family: var(--n-mono);
+  font-variant-numeric: tabular-nums slashed-zero;
+  letter-spacing: -0.01em;
+}
+.n-dim {
+  color: var(--n-ink-3);
+}
+.eyebrow,
+.n-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 0.6875rem/1 var(--n-sans);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--hue);
+}
+.n-eyebrow::before {
+  content: "";
+  width: 14px;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.7;
+}
+.eyebrow:empty {
+  display: none;
+}
+
+/* ===== 3. areas: one hue per part of the product ===== */
+.pgrid,
+.pcard,
+.detail,
+.vlist,
+.add,
+.imp,
+.search,
+[class*="smart-"] {
+  --hue: var(--area-library);
+}
+.vrow__play,
+.split,
+.modal--player,
+.modal__resume,
+.woverall,
+.vbar,
+.wprogress__track {
+  --hue: var(--area-continue);
+}
+.nview,
+.nbtn,
+.spanel,
+.aia,
+.aia-chip,
+.aia-cites {
+  --hue: var(--area-notes);
+}
+.sboard,
+.snote,
+.snote-ed,
+.sticky {
+  --hue: var(--area-badges);
+}
+.ai-set,
+.aik,
+.ai-opt,
+.profile__menu,
+.authcard {
+  --hue: var(--hue-blue); /* settings stay neutral; blue only for focus and the one primary action */
+}
+
+/* ===== 4. buttons: primary (solid hue), secondary (hue line), ghost, danger ===== */
+.btn,
+.n-btn {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font: 600 0.8125rem/1 var(--n-sans);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 160ms var(--n-ease);
+}
+.btn--sm,
+.n-btn--md {
+  min-height: 34px;
+  padding: 0 12px;
+}
+.n-btn--lg {
+  min-height: 46px;
+  padding: 0 20px;
+  font-size: 0.875rem;
+}
+.btn--white,
+.btn--primary,
+.n-btn--solid {
+  color: var(--n-on-hue);
+  background: var(--hue);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    inset 0 -2px 0 rgb(0 0 0 / 0.18),
+    0 1px 0 rgb(0 0 0 / 0.6),
+    0 6px 14px -8px rgb(0 0 0 / 0.9);
+}
+.btn--white:hover {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    inset 0 -2px 0 rgb(0 0 0 / 0.18),
+    0 1px 0 rgb(0 0 0 / 0.6),
+    0 6px 14px -8px rgb(0 0 0 / 0.9);
+}
+.btn--line,
+.n-btn--line {
+  color: var(--hue);
+  background: rgb(255 255 255 / 0.02);
+  border-color: color-mix(in oklab, var(--hue) 45%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
+}
+.btn--ghost,
+.n-btn--ghost {
+  color: var(--n-ink);
+  background: var(--n-raised-2);
+  border-color: var(--n-line-2);
+  box-shadow:
+    inset 0 1px 0 var(--n-bevel),
+    0 1px 0 rgb(0 0 0 / 0.5);
+}
+.btn--ghost:hover {
+  background: var(--n-raised-2);
+  border-color: var(--n-line-3);
+}
+.btn--danger,
+.n-btn--danger {
+  --hue: var(--hue-danger);
+  color: var(--hue-danger);
+  background: rgb(255 255 255 / 0.02);
+  border-color: color-mix(in oklab, var(--hue-danger) 45%, transparent);
+}
+.btn--danger:hover {
+  background: color-mix(in oklab, var(--hue-danger) 10%, transparent);
+}
+/* Light only on interaction: a tight halo that fades in on its own layer. */
+.btn::after,
+.n-btn::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--hue) 55%, transparent),
+    0 0 18px -2px color-mix(in oklab, var(--hue) 45%, transparent);
+  opacity: 0;
+  transition: opacity var(--n-dur) var(--n-ease);
+  pointer-events: none;
+}
+.btn--ghost::after,
+.n-btn--ghost::after {
+  box-shadow: 0 0 0 1px var(--n-line-3);
+}
+.btn:hover::after,
+.btn:focus-visible::after,
+.n-btn:hover::after,
+.n-btn:focus-visible::after {
+  opacity: 1;
+}
+.btn:active,
+.n-btn:active {
+  transform: translateY(1px);
+}
+.btn[disabled],
+.n-btn[disabled] {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.iconbtn {
+  border-radius: 7px;
+  color: var(--n-ink-2);
+}
+.iconbtn:hover {
+  color: var(--n-ink);
+  background: var(--n-raised-2);
+  border-color: var(--n-line-2);
+}
+.linkbtn,
+.n-link {
+  color: var(--hue);
+  background: none;
+  border: 0;
+  padding: 0;
+  font: 500 0.8125rem/1.2 var(--n-sans);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--hue) 40%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.n-link {
+  text-decoration: none;
+}
+.n-link:hover {
+  text-decoration: underline;
+}
+/* ===== 5. switch: a real on/off control ===== */
+/* Markup: <input type="checkbox" role="switch" class="n-switch"> (keeps id, name and change events).
+   Space toggles natively; js/ui/switch.js adds Enter. The thumb moves with a slight spring overshoot. */
+.n-switch,
+.ai-opt input[type="checkbox"] {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  margin: 2px 0 0;
+  border: 1px solid var(--n-line-3);
+  border-radius: 999px;
+  background: var(--n-well);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.6);
+  cursor: pointer;
+  isolation: isolate;
+  overflow: hidden;
+}
+/* The lit fill fades in under the thumb, so the colour change is an opacity change. */
+.n-switch::before,
+.ai-opt input[type="checkbox"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--hue);
+  opacity: 0;
+  transition: opacity 180ms var(--n-ease);
+}
+.n-switch::after,
+.ai-opt input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--n-ink-2);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.45),
+    inset 0 1px 0 rgb(255 255 255 / 0.5);
+  transition: transform 320ms var(--n-spring);
+}
+.n-switch:checked,
+.ai-opt input[type="checkbox"]:checked {
+  border-color: var(--hue);
+}
+.n-switch:checked::before,
+.ai-opt input[type="checkbox"]:checked::before {
+  opacity: 1;
+}
+.n-switch:checked::after,
+.ai-opt input[type="checkbox"]:checked::after {
+  transform: translateX(16px);
+  background: #fff;
+}
+.n-switch:focus-visible,
+.ai-opt input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--hue);
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+.n-switch:disabled,
+.ai-opt input[type="checkbox"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ===== 6. inputs, selects, text areas ===== */
+.field input,
+.field textarea,
+.field select,
+.n-input,
+.aik__input,
+.aia__input,
+.aia__select,
+.ai-task__select,
+.smart-goal__input,
+.imp input,
+.add input,
+select {
+  background: var(--n-well);
+  color: var(--n-ink);
+  border: 1px solid var(--n-line-2);
+  border-radius: 7px;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.5);
+  font-family: var(--n-sans);
+}
+.field input::placeholder,
+.field textarea::placeholder,
+.aik__input::placeholder,
+.aia__input::placeholder,
+input::placeholder,
+textarea::placeholder {
+  color: var(--n-ink-3);
+}
+.field input:focus-visible,
+.field textarea:focus-visible,
+.n-input:focus-visible,
+.aik__input:focus-visible,
+.aia__input:focus-visible,
+.aia__select:focus-visible,
+.ai-task__select:focus-visible,
+select:focus-visible,
+.imp input:focus-visible,
+.add input:focus-visible {
+  outline: 2px solid var(--hue);
+  outline-offset: 1px;
+  border-color: transparent;
+}
+.field input[aria-invalid="true"] {
+  border-color: var(--hue-danger);
+}
+.field label {
+  color: var(--n-ink-2);
+  font-weight: 500;
+}
+
+/* ===== 7. panels and the n- component contract ===== */
+/* The housing: a raised plate with a lit top edge and a shaded foot. */
+.n-panel,
+.ai-set__card,
+.spanel,
+.sboard--full,
+.imp,
+.empty {
+  position: relative;
+  background: var(--n-surface);
+  border: 1px solid var(--n-line);
+  border-radius: var(--n-radius);
+  box-shadow: var(--n-depth);
+}
+.n-panel {
+  padding: var(--n-pad);
+}
+/* A hairline of the panel's own hue along the top edge: the only colour a resting panel shows. */
+.n-panel::before,
+.ai-set__card::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: var(--n-pad);
+  width: 28px;
+  height: 1px;
+  background: var(--hue);
+  opacity: 0.9;
+}
+.n-panel__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.n-panel__title {
+  margin-top: 10px;
+  font: 400 1.375rem/1.2 var(--n-display);
+  letter-spacing: -0.01em;
+  color: var(--n-ink);
+}
+.n-panel__tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px 18px;
+}
+.n-well {
+  background: var(--n-well);
+  border-radius: 7px;
+  box-shadow: var(--n-sunk);
+}
+.n-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--n-gap);
+}
+.n-span-3 {
+  grid-column: span 3;
+}
+.n-span-4 {
+  grid-column: span 4;
+}
+.n-span-5 {
+  grid-column: span 5;
+}
+.n-span-6 {
+  grid-column: span 6;
+}
+.n-span-7 {
+  grid-column: span 7;
+}
+.n-span-8 {
+  grid-column: span 8;
+}
+.n-span-12 {
+  grid-column: 1 / -1;
+}
+/* A big number with its unit and a plain sentence beside it ("12 days in a row"). */
+.n-big {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+.n-big__fig {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.n-big__num {
+  font-family: var(--n-mono);
+  font-variant-numeric: tabular-nums slashed-zero;
+  font-size: clamp(2.6rem, 2.2rem + 1.2vw, 3.25rem);
+  font-weight: 400;
+  line-height: 1;
+  color: var(--n-ink);
+}
+.n-big__unit,
+.n-big__side {
+  font-size: 0.9375rem;
+  color: var(--n-ink-2);
+}
+.n-plain {
+  margin-top: 10px;
+  font-size: 0.9375rem;
+  color: var(--n-ink-2);
+}
+.n-plain b {
+  color: var(--n-ink);
+  font-weight: 600;
+}
+.n-sub {
+  margin: 20px 0 10px;
+  font: 500 0.75rem/1 var(--n-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--n-ink-3);
+}
+.is-good {
+  color: var(--hue-green);
+}
+.is-warn {
+  color: var(--hue-amber);
+}
+
+/* ===== 8. progress: meter, ring and the week row ===== */
+.n-meter,
+.wprogress__track,
+.vbar {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.07);
+  overflow: hidden;
+}
+/* A measured scale: a hairline every 10%. */
+.n-meter::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), var(--n-raised) calc(10% - 1px) 10%);
+}
+.n-meter__fill,
+.wprogress__fill,
+.vbar__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--hue);
+  box-shadow: none;
+  border-radius: inherit;
+}
+.n-meter__fill {
+  inset: 0;
+  transform-origin: left;
+}
+.vbar--done .vbar__fill {
+  background: var(--hue-green);
+}
+.n-ring {
+  display: block;
+  width: 100%;
+}
+.n-ring__track {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.07);
+  stroke-width: 10;
+}
+.n-ring__fill {
+  fill: none;
+  stroke: var(--hue);
+  stroke-width: 10;
+  stroke-linecap: round;
+}
+/* Week row: seven boxes, each state told by pattern and text, never colour alone. */
+.wk {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.wk__day {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+.wk__cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  max-width: 38px;
+  border-radius: 6px;
+  background: var(--n-well);
+  border: 1px solid var(--n-line-2);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.6);
+}
+.wk__label {
+  font: 500 11px var(--n-mono);
+  color: var(--n-ink-2);
+}
+.wk__day--done .wk__cell {
+  background: var(--hue);
+  border-color: var(--hue);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35);
+}
+.wk__day--done .wk__cell::after {
+  content: "\2713";
+  font: 700 13px/1 var(--n-sans);
+  color: var(--n-on-hue);
+}
+.wk__day--partial .wk__cell {
+  background: linear-gradient(0deg, var(--hue) 50%, var(--n-well) 50%);
+  border-color: color-mix(in oklab, var(--hue) 60%, transparent);
+}
+.wk__day--missed .wk__cell {
+  background: linear-gradient(45deg, transparent 46%, rgb(255 255 255 / 0.22) 46% 54%, transparent 54%), var(--n-well);
+}
+.wk__day--future .wk__cell,
+.wk__day--none .wk__cell {
+  background: transparent;
+  border-style: dashed;
+  box-shadow: none;
+}
+.wk__day.is-today .wk__cell {
+  outline: 2px solid var(--n-ink);
+  outline-offset: 2px;
+}
+.wk__day.is-today .wk__label {
+  color: var(--n-ink);
+  font-weight: 700;
+}
+.wk-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 12px;
+  font-size: 0.75rem;
+  color: var(--n-ink-2);
+}
+.wk-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.wk-legend .wk__cell {
+  width: 14px;
+  border-radius: 3px;
+}
+.wk-legend .wk__cell::after {
+  display: none;
+}
+
+/* ===== 9. chips, help tips, empty states, skeletons ===== */
+/* Chip: a small stamped label. Timestamp chips (AI citations, sources) use the mono face. */
+.n-chip,
+.n-stamp,
+.aia-chip,
+.srcbadge,
+.ai-pill,
+.ai-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in oklab, var(--hue) 35%, transparent);
+  background: color-mix(in oklab, var(--hue) 8%, transparent);
+  color: var(--hue);
+  font-size: 0.75rem;
+  text-decoration: none;
+  transition: background-color 160ms var(--n-ease);
+}
+.n-chip--time,
+.aia-chip {
+  font-family: var(--n-mono);
+  font-variant-numeric: tabular-nums;
+}
+a.n-chip:hover,
+.n-stamp:hover,
+.aia-chip:hover {
+  background: color-mix(in oklab, var(--hue) 16%, transparent);
+}
+.ai-pill--ok,
+.ai-badge--ok {
+  --hue: var(--hue-green);
+}
+.ai-pill--warn,
+.ai-badge--fail {
+  --hue: var(--hue-amber);
+}
+.ai-badge--none,
+.ai-badge--server {
+  --hue: var(--n-ink-2);
+}
+/* Help tip: a "?" that explains a figure in plain words, on hover and on keyboard focus. */
+.n-help {
+  position: relative;
+  display: inline-block;
+  margin-left: 8px;
+  vertical-align: 2px;
+}
+.n-help__btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--n-line-2);
+  background: var(--n-well);
+  color: var(--n-ink-2);
+  font: 600 11px/1 var(--n-sans);
+  cursor: help;
+}
+.n-help__tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  z-index: 5;
+  width: max-content;
+  max-width: 240px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #1c2026;
+  border: 1px solid var(--n-line-2);
+  box-shadow: 0 10px 24px -8px rgb(0 0 0 / 0.8);
+  font: 400 0.8125rem/1.4 var(--n-sans);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--n-ink);
+  opacity: 0;
+  transform: translate(-50%, 4px);
+  transition:
+    opacity 140ms var(--n-ease),
+    transform 140ms var(--n-ease);
+  pointer-events: none;
+}
+.n-help:hover .n-help__tip,
+.n-help__btn:focus-visible + .n-help__tip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.empty {
+  border-style: solid;
+  color: var(--n-ink-2);
+}
+.empty > .icon {
+  color: var(--hue);
+}
+.empty__title {
+  color: var(--n-ink);
+}
+.n-skel,
+.smart-skel__row {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--n-raised);
+}
+.n-skel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.035), transparent);
+  transform: translateX(-100%);
+  animation: n-shimmer 1.6s var(--n-ease) infinite;
+}
+@keyframes n-shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+/* Tabs: a row of plain labels; the selected one gets the hue underline. */
+.n-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--n-line);
+}
+.n-tab {
+  position: relative;
+  padding: 10px 12px;
+  border: 0;
+  background: none;
+  color: var(--n-ink-2);
+  font: 500 0.875rem/1 var(--n-sans);
+  cursor: pointer;
+}
+.n-tab[aria-selected="true"] {
+  color: var(--n-ink);
+}
+.n-tab::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: -1px;
+  height: 2px;
+  background: var(--hue);
+  transform: scaleX(0);
+  transition: transform var(--n-dur) var(--n-ease);
+}
+.n-tab[aria-selected="true"]::after {
+  transform: scaleX(1);
+}
+
+/* ===== 10. dialog and toasts ===== */
+.modal__backdrop {
+  background: rgb(3 4 5 / 0.82);
+}
+.modal__dialog {
+  background: var(--n-surface);
+  border: 1px solid var(--n-line-2);
+  border-radius: 12px;
+  box-shadow:
+    var(--n-elev-3),
+    inset 0 1px 0 var(--n-bevel);
+  animation: n-rise 260ms var(--n-spring);
+}
+.modal__close {
+  color: var(--n-ink-2);
+  border-radius: 7px;
+}
+.modal__close:hover {
+  color: var(--n-ink);
+  background: var(--n-raised-2);
+}
+@keyframes n-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+}
+.toast {
+  background: #1a1e23;
+  color: var(--n-ink);
+  border: 1px solid var(--n-line-2);
+  border-left: 2px solid var(--hue);
+  border-radius: 8px;
+  box-shadow: var(--n-elev-3);
+}
+.toast__btn {
+  color: var(--hue);
+}
+.toast__btn:focus-visible {
+  outline-color: var(--hue);
+}
+
+/* ===== 11. top bar and profile menu ===== */
+.topbar {
+  background: rgb(7 8 10 / 0.94);
+  border-bottom: 1px solid var(--n-line);
+  box-shadow: 0 1px 0 rgb(0 0 0 / 0.6);
+}
+.logo {
+  font-family: var(--n-display);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.logo__mark {
+  background: var(--n-raised-2);
+  color: var(--n-ink);
+  border: 1px solid var(--n-line-2);
+  box-shadow: inset 0 1px 0 var(--n-bevel);
+  font-family: var(--n-display);
+}
+.search input {
+  background: var(--n-well);
+  border: 1px solid var(--n-line-2);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.5);
+  color: var(--n-ink);
+}
+.search input:focus-visible {
+  outline: 2px solid var(--hue);
+  outline-offset: 1px;
+}
+.profile__btn {
+  border: 1px solid var(--n-line-2);
+  background: var(--n-raised-2);
+}
+.profile__menu {
+  background: var(--n-raised-2);
+  border: 1px solid var(--n-line-2);
+  border-radius: 10px;
+  box-shadow:
+    var(--n-elev-3),
+    inset 0 1px 0 var(--n-bevel);
+}
+.profile__item:hover,
+.profile__item:focus-visible {
+  background: rgb(255 255 255 / 0.05);
+}
+.profile__email,
+.profile__note {
+  color: var(--n-ink-3);
+}
+.banner {
+  background: var(--n-raised-2);
+  color: var(--n-ink);
+  border-bottom: 1px solid var(--n-line-2);
+}
+.appfoot,
+.legal-links a {
+  color: var(--n-ink-3);
+}
+
+/* ===== 12. bottom navbar: a raised bar with a sunk well under the active item ===== */
+.nb-pill {
+  background: var(--n-surface);
+  border: 1px solid var(--n-line-2);
+  border-radius: 14px;
+  box-shadow:
+    var(--n-elev-3),
+    inset 0 1px 0 var(--n-bevel);
+}
+.nb-tab {
+  color: var(--n-ink-2);
+}
+.nb-tab:hover {
+  color: var(--n-ink);
+}
+.nb-tab:focus-visible::after {
+  box-shadow: 0 0 0 2px var(--hue-blue);
+  border-radius: 8px;
+}
+/* The lens becomes a quiet ring around the active item; the magnified copy is not used in Noir. */
+.nb-lens {
+  box-shadow: none;
+}
+.nb-lens-view {
+  inset: 20px 16px;
+  border-radius: 10px;
+  background: var(--n-well);
+  box-shadow:
+    inset 0 0 0 1px var(--n-line-3),
+    inset 0 2px 6px rgb(0 0 0 / 0.6);
+}
+.nb-lens-clone,
+.nb-lens-caps,
+.nb-lens-rim {
+  display: none;
+}
+.nb-row .nb-tab[aria-selected="true"],
+.nb-row .nb-tab.nb-active {
+  color: var(--n-ink);
+}
+.nb-row {
+  position: relative;
+  z-index: 1; /* icons sit above the well */
+}
+
+/* ===== 13. screens ===== */
+/* Playlists library: cards are raised plates; the cover keeps its colour-on-hover effect. */
+.pcard {
+  background: var(--n-surface);
+  border: 1px solid var(--n-line);
+  border-radius: var(--n-radius);
+  box-shadow: var(--n-depth);
+}
+.pcard:hover,
+.pcard:focus-within {
+  border-color: color-mix(in oklab, var(--hue) 40%, var(--n-line));
+}
+.pcard__name {
+  font-family: var(--n-display);
+  font-weight: 400;
+}
+.menu {
+  background: var(--n-raised-2);
+  border: 1px solid var(--n-line-2);
+  border-radius: 8px;
+  box-shadow: var(--n-elev-3);
+}
+.menu__item:hover,
+.menu__item:focus-visible {
+  background: rgb(255 255 255 / 0.05);
+}
+/* Playlist page: video rows sit on one plate, separated by hairlines. */
+.vrow {
+  border-color: var(--n-line);
+}
+.vrow:hover {
+  background: rgb(255 255 255 / 0.02);
+}
+.vrow__thumb {
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--n-line);
+}
+.vrow__play {
+  color: var(--hue);
+}
+.woverall__v {
+  font-family: var(--n-mono);
+  font-variant-numeric: tabular-nums;
+}
+/* Notes view chrome and the notes panel (the notebook document itself keeps its hand-drawn look). */
+.spanel {
+  border-radius: var(--n-radius);
+}
+.nbtn {
+  --hue: var(--area-notes);
+}
+/* AI assistant: answers on a plate, citations as violet timestamp chips. */
+.aia__send {
+  background: var(--hue);
+  color: var(--n-on-hue);
+  border-radius: 7px;
+}
+.aia-turn,
+.aia-a {
+  border-color: var(--n-line);
+}
+.aia-q {
+  color: var(--n-ink);
+  font-weight: 500;
+}
+/* Settings: neutral plates; the one primary action is blue. */
+.ai-set__title,
+.ai-set__h,
+.ai-set__section-title {
+  font-family: var(--n-display);
+  font-weight: 400;
+}
+.ai-row,
+.ai-task,
+.ai-quota__row {
+  border-color: var(--n-line);
+}
+.ai-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  cursor: pointer;
+}
+.ai-opt__hint {
+  color: var(--n-ink-2);
+}
+.ai-opt__warn {
+  color: var(--hue-amber);
+}
+/* Sticky notes keep their paper colours; the board around them is Noir. */
+.sboard__h {
+  font-family: var(--n-display);
+  font-weight: 400;
+}
+
+/* ===== 14. sign-in screen ===== */
+.authscreen {
+  background: transparent;
+}
+.authcard {
+  background: var(--n-surface);
+  border: 1px solid var(--n-line-2);
+  border-radius: 12px;
+  box-shadow:
+    var(--n-elev-3),
+    inset 0 1px 0 var(--n-bevel);
+}
+.authcard__title,
+.authcard__name {
+  font-family: var(--n-display);
+  font-weight: 400;
+}
+.authcard__desc,
+.authcard__note {
+  color: var(--n-ink-2);
+}
+
+/* ===== 15. responsive ===== */
+@media (max-width: 900px) {
+  .n-grid > [class*="n-span-"] {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 480px) {
+  .btn {
+    min-height: 44px; /* touch target */
+  }
+  .modal__dialog {
+    border-radius: 12px 12px 0 0;
+  }
+  .n-big__num {
+    font-size: 2.4rem;
+  }
+}
+
+/* ===== 16. reduced motion and forced colours ===== */
+@media (prefers-reduced-motion: reduce) {
+  .btn,
+  .n-btn,
+  .n-switch::after,
+  .ai-opt input[type="checkbox"]::after,
+  .n-tab::after,
+  .n-help__tip {
+    transition: none;
+  }
+  .modal__dialog,
+  .n-skel::after {
+    animation: none;
+  }
+}
+@media (forced-colors: active) {
+  .n-switch,
+  .ai-opt input[type="checkbox"] {
+    border-color: CanvasText;
+  }
+  .n-switch:checked::after,
+  .ai-opt input[type="checkbox"]:checked::after {
+    background: Highlight;
+  }
+  .n-panel,
+  .pcard,
+  .modal__dialog {
+    border-color: CanvasText;
+  }
+}

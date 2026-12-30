@@ -35,16 +35,18 @@ npm run format:check   # Prettier (npm run format rewrites files)
 
 `apps/api/src/routes/ui-static.js` serves only what the page loads: `.html`, `.css`, `.js`, images and fonts.
 Dot-files, `package.json`, `*.md`, `*.json`, `*.mjs`, `node_modules/` and tooling configs return 404. So a new
-runtime file must be one of those types and live under `css/` or `js/`; config and docs can sit next to them safely.
+runtime file must be one of those types and live under `css/`, `js/` or `fonts/`; config and docs can sit next to them safely.
 
 ## How the UI is organised
 
 ```
 index.html            the only page: page shell, modal markup, every <link>, and the two start-up scripts
 css/
-  styles.css          base: design tokens, top bar, buttons, dialog, playlist grid and rows, split view
-  <feature>.css       one file per feature (streak, goals, dashboard, navbar, profile, ...)
-  mirror.css          the glass finish for dashboard panels; loaded late because it overrides dashboard.css
+  tokens.css          Noir design tokens: fonts, surfaces, ink, the seven-hue spectrum, one hue per area
+  styles.css          base: top bar, buttons, dialog, playlist grid and rows, split view
+  noir.css            Noir components (buttons, switch, panels, chips, help tips) and every screen's finish; loaded last
+  <feature>.css       one file per feature (goals, dashboard, navbar, profile, ...)
+fonts/                self-hosted Newsreader, Inter Tight and JetBrains Mono (woff2) with their OFL licences
 js/
   core/               data and helpers, no screens
     storage.js        AQ.storage small settings in localStorage, kept separate per signed-in account (loaded first)
@@ -59,8 +61,9 @@ js/
     api.js            AQ.api     talks to apps/api: request(), AI key headers, notes files, health
   ui/                 widgets that are not tied to one feature
     dialog.js         AQ.dialog  the one accessible modal (focus trap, Esc, confirm)
-    water-button.js   AQ.water   the "liquid glass" button
+    water-button.js   AQ.water   the springy primary button ("New playlist", "Smart arrange")
     click-spark.js    AQ.clickspark  the spark burst on every click
+    switch.js         Enter key for on/off switches (checkboxes with role="switch")
   features/           one folder per feature
     playlists/        split view (notes next to the list), Import from YouTube
     player/           YouTube player dialog, saves watch progress
@@ -70,10 +73,9 @@ js/
     smart/            Smart arrange (best order + missing topics) and its animation
     profile/          profile menu, sign-in and expired-session screens
     navbar/           bottom navigation bar
-    streak/           daily streak data and card
+    streak/           daily streak data
     achievements/     "achievement unlocked" celebration
-    dashboard/        dashboard screen, charts, goals, sticky board, activity log, HUD effects
-  vendor/             Chart.js, vendored because the CSP forbids CDNs (not linted, not formatted)
+    dashboard/        dashboard screen and its pure metrics, goals, sticky board, activity log
   app.js              router and the playlist screens; loaded last
 ```
 
@@ -92,8 +94,8 @@ so on. Public functions carry JSDoc.
 `drive-sync.js` and `boot.js`. boot.js finds the API, asks who is signed in (`GET /api/v1/auth/status`), lets
 `AQ.storage` pick that account's storage, opens the account's IndexedDB database (moving any data the server still
 holds into it first, and on a device with no data offering to restore it from Google Drive), and only then loads every other script
-from its `APP_SCRIPTS` list, top to bottom, in five commented groups: core, playlist features, dashboard effects and
-streak, the dashboard, and finally `app.js`. While a file loads it may only use `AQ.*` pieces from files above it.
+from its `APP_SCRIPTS` list, top to bottom, in five commented groups: core, playlist features, streak and
+badges, the dashboard, and finally `app.js`. While a file loads it may only use `AQ.*` pieces from files above it.
 Inside event handlers and render functions anything is fine, because by then every file has loaded. Optional pieces
 are checked before use (`if (AQ.split) AQ.split.reset();`), so a missing feature never breaks the page.
 
@@ -356,5 +358,4 @@ If the feature needs a new endpoint, that work happens in `apps/api` first; the 
 |                   | `watched` is time actually played and drives progress bars, completion and goals                |
 | route             | the part of the address after `#`, e.g. `#/playlist/data-science`                               |
 | FLIP              | animation trick: measure First and Last positions, Invert with a transform, Play (split view)   |
-| `?open=<id>`      | opens one dashboard card on load, e.g. `/?open=time#/dashboard`                                 |
 | `?celebrate=<id>` | shows the achievement modal for a badge, for testing (e.g. `?celebrate=blaze`)                  |

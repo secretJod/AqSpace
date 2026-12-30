@@ -16,8 +16,8 @@
    How it fits:
      Depends on AQ.util (elements, buttons, icons), AQ.activity (activity-log.js: minutes / notes counts)
      and AQ.store (store.js: playlist completion), so it loads after them; the form uses AQ.dialog
-     (dialog.js) when it exists, otherwise an inline panel. dashboard.js and hud-metrics.js read
-     `list()` / `progress()`, and dashboard.js mounts the card with `AQ.goalsView.mount(container)`.
+     (dialog.js) when it exists, otherwise an inline panel. dashboard.js reads `list()` for
+     the daily and weekly targets and mounts the list with `AQ.goalsView.mount(container)` in its weekly panel.
 
    Start reading at:
      `progress()` in PART 1 (section 4), then `mount()` in PART 2. Next: dashboard.js.

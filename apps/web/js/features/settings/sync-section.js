@@ -21,13 +21,16 @@
   var AQ = (window.AQ = window.AQ || {});
   var el = AQ.util.el;
 
-  /* A checkbox with a bold title, a plain explanation under it and a warning line. */
+  /* An on/off switch with a bold title, a plain explanation under it and a warning line.
+     It stays a native checkbox (same id, same change event); role="switch" makes it announce as on/off. */
   function option(id, title, hint, warn) {
     var row = el("label", "ai-opt");
     row.htmlFor = id;
     var box = el("input");
     box.type = "checkbox";
     box.id = id;
+    box.className = "n-switch";
+    box.setAttribute("role", "switch");
     var text = el("span", "ai-opt__text");
     text.appendChild(el("span", "ai-opt__title", title));
     text.appendChild(el("span", "ai-opt__hint", hint));

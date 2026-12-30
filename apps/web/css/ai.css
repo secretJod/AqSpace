@@ -4,8 +4,8 @@
    What this file styles:
      The key setup card (modal content built by js/features/ai/ai-keys.js), the "connect a key in Settings"
      hint on the AI tab, and the Settings page at #/settings (js/features/settings/settings-view.js).
-     Dark obsidian-glass panels like the dashboard (see mirror.css), pill buttons and form fields from
-     styles.css. Linked from index.html after mirror.css.
+     Dark panels like the dashboard, pill buttons and form fields from styles.css. Linked from
+     index.html before noir.css, which gives these screens their final finish.
      Sections: 1 tokens | 2 setup card | 3 Settings page | 4 responsive | 5 reduced motion
    ===================================================================================================== */
 

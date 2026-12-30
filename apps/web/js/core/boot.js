@@ -64,32 +64,24 @@ window.AQ = window.AQ || {};
     "js/features/player/player.js",
     "js/ui/water-button.js",
     "js/ui/click-spark.js",
+    "js/ui/switch.js",
     "js/features/smart/smart-magic.js",
     "js/features/playlists/split-view.js",
     "js/features/playlists/import-playlist.js",
     "js/features/smart/smart-arrange.js",
 
-    // 3. Dashboard effects and the card-to-panel expand, then streak, achievements and the bottom navbar.
-    //    achievements.js must follow streak.js (it reads AQ.streak) and neural.js (it wraps AQ.neural.mount).
-    "js/features/dashboard/motion.js",
-    "js/features/dashboard/neural.js",
-    "js/features/dashboard/hud.js",
-    "js/features/dashboard/expand.js",
+    // 3. Streak data, then the badges (achievements.js reads AQ.streak), then the bottom navbar.
     "js/features/streak/streak.js",
     "js/features/achievements/achievements.js",
     "js/features/navbar/navbar.js",
 
-    // 4. Dashboard: the vendored Chart.js first (the CSP forbids CDNs), then the activity data and its hooks,
-    //    goals, chart helpers, HUD metrics and widgets, the sticky board and finally the dashboard screen.
-    "js/vendor/chart.umd.js",
+    // 4. Dashboard: the activity data and its hooks, goals, the sticky board, the pure metrics and finally
+    //    the dashboard screen, then Settings and the AI tab.
     "js/features/dashboard/activity-log.js",
     "js/features/dashboard/activity-hooks.js",
     "js/features/dashboard/goals.js",
-    "js/features/dashboard/chart-geometry.js",
-    "js/features/dashboard/charts.js",
-    "js/features/dashboard/hud-metrics.js",
-    "js/features/dashboard/hud-gauges.js",
     "js/features/dashboard/sticky-board.js",
+    "js/features/dashboard/metrics.js",
     "js/features/dashboard/dashboard.js",
     "js/features/settings/sync-section.js", // "Sync across devices": Google Drive status and switches
     "js/features/settings/data-transfer.js", // "Export my data" / "Import my data" (a JSON file)
@@ -98,6 +90,7 @@ window.AQ = window.AQ || {};
     "js/features/ai/ai-assistant.js", // the AI tab (#/ai): ask questions about your own notes
 
     // 5. The app: router and screens. Loaded last because it uses everything above.
+    "js/core/routes.js",
     "js/app.js"
   ];
 
