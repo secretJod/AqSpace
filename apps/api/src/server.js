@@ -30,6 +30,7 @@ server.on("error", (e) => {
 function stop() {
   server.close(() => {
     try {
+      app.locals.metrics.stop(); // write the speed numbers still in memory
       app.locals.db.close();
     } catch {
       /* already closed */

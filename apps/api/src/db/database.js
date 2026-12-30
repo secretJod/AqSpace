@@ -60,7 +60,8 @@ const BASELINE_PROBES = {
   "007_notes_pages.sql": (db) => hasColumn(db, "notes_jobs", "pages"),
   "008_ai_keys.sql": (db) => hasTable(db, "ai_keys"),
   "009_local_first.sql": (db) => hasColumn(db, "users", "migrated_at"),
-  "010_server_quota.sql": (db) => hasTable(db, "server_quota")
+  "010_server_quota.sql": (db) => hasTable(db, "server_quota"),
+  "011_perf_metrics.sql": (db) => hasTable(db, "perf_histogram")
 };
 /* Migrations that were once shipped under another file name: old name -> current name. smart_runs used to be
    002_smart_runs.sql; a database that recorded that name already has the table, so 003 is recorded as done
