@@ -2052,6 +2052,7 @@
    * @returns {{destroy: function(): void}} stops every timer, listener and effect and removes the screen
    */
   function mount(container) {
+    var stopTimer = AQ.perf ? AQ.perf.start("dashboard-rendered") : null;
     var alive = true;
     var tot = totals();
     var root = el("div", "dash");
@@ -2193,6 +2194,13 @@
       storeTimer = setTimeout(refreshAll, 50);
     }
     AQ.store.subscribe(onStore); // store.subscribe has no unsubscribe; `alive` makes it a no-op after destroy
+    // "rendered" = the frame after mount has been painted (rAF runs before paint, the timeout right after it)
+    if (stopTimer)
+      requestAnimationFrame(function () {
+        setTimeout(function () {
+          stopTimer(alive);
+        }, 0);
+      });
 
     return {
       destroy: function () {

@@ -346,6 +346,7 @@
         AQ.aiKeys && AQ.aiKeys.forTask
           ? AQ.aiKeys.forTask("assistant")
           : Promise.resolve({ provider: null, headers: {} });
+      var stopTimer = AQ.perf ? AQ.perf.start("ai-answer") : function () {};
       Promise.all([keys, contextFor(t.playlistId, t.question)])
         .then(function (rs) {
           t.searched = { sent: rs[1].items.length, total: rs[1].total };
@@ -355,6 +356,7 @@
         })
         .then(
           function (r) {
+            stopTimer(r.status === 200 && !!r.json);
             if (r.status === 200 && r.json) {
               t.state = "done";
               t.res = r.json;

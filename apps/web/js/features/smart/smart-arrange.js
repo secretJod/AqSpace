@@ -261,6 +261,10 @@
     );
   }
   function finished(r, wasRunning) {
+    if (r.stopTimer) {
+      r.stopTimer(r.state === "ready" && !!r.result);
+      r.stopTimer = null;
+    }
     var held = r.holding; // a click started this run: smart-magic.js decides when the result is revealed
     if (held) AQ.smartmagic.finish(r.pid, r.state === "ready" && !!r.result);
     paintViews(r);
@@ -395,6 +399,7 @@
         // a goal the user edited in the panel replaces the one the server would infer from the name
         if (r.goal) body.goal = r.goal;
         if (t.provider) body.provider = t.provider;
+        r.stopTimer = AQ.perf ? AQ.perf.start("smart-arrange") : null;
         return AQ.api.request("POST", "/api/v1/smart", body, { timeout: 20000, headers: t.headers });
       })
       .then(

@@ -139,6 +139,7 @@
       clearTimeout(timer);
       return Promise.reject(new Error(OFFLINE_MSG));
     }
+    var stopTimer = AQ.perf ? AQ.perf.start("import-fetch") : function () {};
     return fetch(AQ.api.base + "/api/v1/import/youtube?url=" + encodeURIComponent(link), {
       cache: "no-store",
       signal: ctl ? ctl.signal : undefined
@@ -161,6 +162,7 @@
               err.http = res.status;
               throw err;
             }
+            stopTimer();
             return body;
           });
       })
