@@ -2,55 +2,22 @@
    styles.css - base styles for the whole app
 
    What it styles:
-     The all-black look and the design tokens (colours, type, radii) every other stylesheet uses, plus the
-     shared screens and components: top bar, buttons, the liquid-glass button, playlist cards, the playlist
+     The shared screens and components: top bar, buttons, the springy primary button, playlist cards, the playlist
      page and its video rows, the dialog, toasts, the notes panel, the notes button, the split view, watch
-     progress, the import dialog and the Smart arrange drawer. Restyle the app by editing the tokens below.
+     progress, the import dialog and the Smart arrange drawer. Restyle the app by editing tokens.css.
 
    Sections, in order:
-     tokens | base | buttons | top bar | page head | playlist grid | liquid glass button | card menu |
+     base | buttons | top bar | page head | playlist grid | springy primary button | card menu |
      detail | add video | toast | empty states | modal | responsive | reduced motion | click spark |
      accessibility overrides | notes view | notes button | split view | watch progress | import playlist |
      Smart arrange drawer
 
    Depends on:
-     Nothing; it is the first stylesheet in index.html and the later ones build on its tokens.
+     tokens.css (colours, type, radii, depth), which loads first.
 
    Read next:
      The feature stylesheets listed after it in index.html (smart-magic.css, streak.css, navbar.css, ...).
    ===================================================================================================== */
-:root {
-  /* colors */
-  --bg: #050505;
-  --panel: #0e0e0e;
-  --panel-2: #151515;
-  --white: #ffffff;
-  --ink: #0a0a0a; /* text on white patches */
-  --text: #f4f4f4;
-  --muted: #9a9a9a;
-  --muted-dark: #6b6b6b; /* >= 3:1 on --bg for non-text UI (status dots) */
-  --line: rgba(255, 255, 255, 0.11);
-  --line-strong: rgba(255, 255, 255, 0.26);
-  --accent: #c9ccd1; /* soft silver */
-  --danger: #ff8a8a;
-  --ok: #9be7b0;
-
-  /* type */
-  --font-display: "Playfair Display", "Iowan Old Style", Georgia, "Times New Roman", serif;
-  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-
-  /* spacing / radii / layout */
-  --gutter: clamp(16px, 4vw, 32px);
-  --max: 1200px;
-  --bar-h: 64px;
-  --r-sm: 8px;
-  --r-md: 14px;
-  --r-lg: 22px;
-  --r-pill: 999px;
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --dur: 0.2s;
-}
-
 /* ---------- base ---------- */
 *,
 *::before,
@@ -267,8 +234,6 @@ code {
   top: 0;
   z-index: 50;
   background: rgba(5, 5, 5, 0.86);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--line);
 }
 .topbar__in {
@@ -633,29 +598,25 @@ code {
   object-fit: cover;
 }
 
-/* ---------- liquid glass button (water-button.js) ----------
-   Layers (back to front): .wbtn__glass = the lens (backdrop-filter refraction + inner edge light),
-   .wbtn__spot = pointer-tracking highlight, .wbtn__rim = specular rim that turns toward the light,
-   .wbtn__face = icon + label. water-button.js drives --mx/--my/--la/--hv and the transform with springs. */
+/* ---------- springy primary button (water-button.js) ----------
+   A solid key in the area's hue. water-button.js still drives the spring transform and --hv (hover 0..1);
+   .wbtn__glass is the key's body, .wbtn__face the icon + label. .wbtn__spot and .wbtn__rim stay unused. */
 .wbtn {
-  --la: 315;
   --hv: 0;
-  --fl: 0;
-  --mx: 50%;
-  --my: 50%;
+  --hue: var(--area-library);
   position: relative;
   isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 46px;
-  padding: 0 26px;
+  height: 42px;
+  padding: 0 18px;
   margin: 0;
   border: 0;
-  border-radius: var(--r-pill);
+  border-radius: 7px;
   background: transparent;
-  color: var(--white);
-  font: 600 15px/1 var(--font-body);
+  color: var(--n-on-hue);
+  font: 600 14px/1 var(--font-body);
   letter-spacing: 0.01em;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -663,105 +624,39 @@ code {
   will-change: transform;
   transform-origin: 50% 50%;
 }
-.wbtn__glass,
-.wbtn__spot,
-.wbtn__rim {
+.wbtn__glass {
   position: absolute;
   inset: 0;
+  z-index: 0;
   border-radius: inherit;
   pointer-events: none;
-}
-.wbtn__glass {
-  z-index: 0;
-  background:
-    linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.16) 0%,
-      rgba(255, 255, 255, 0.04) 46%,
-      rgba(255, 255, 255, 0.015) 56%,
-      rgba(255, 255, 255, 0.09) 100%
-    ),
-    rgba(255, 255, 255, 0.035);
+  background: var(--hue);
   box-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.34),
-    inset 0 -1.5px 1px rgba(255, 255, 255, 0.14),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
-    inset 0 -9px 14px rgba(0, 0, 0, 0.3),
-    inset 0 9px 14px rgba(255, 255, 255, 0.05),
-    0 1px 2px rgba(0, 0, 0, 0.9),
-    0 8px 20px rgba(0, 0, 0, 0.4),
-    0 0 calc(18px * var(--hv) + 14px * var(--fl)) rgba(190, 215, 255, calc(0.22 * var(--hv) + 0.5 * var(--fl)));
-  /* fallback (no SVG backdrop filters): frosted blur */
-  -webkit-backdrop-filter: blur(10px) saturate(170%) brightness(1.1);
-  backdrop-filter: blur(10px) saturate(170%) brightness(1.1);
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    inset 0 -2px 0 rgb(0 0 0 / 0.18),
+    0 1px 0 rgb(0 0 0 / 0.6),
+    0 6px 14px -8px rgb(0 0 0 / 0.9),
+    0 0 calc(18px * var(--hv)) -2px color-mix(in oklab, var(--hue) 50%, transparent);
 }
-.wbtn__spot {
-  z-index: 1;
-  background: radial-gradient(
-    circle 64px at var(--mx) var(--my),
-    rgba(255, 255, 255, calc(0.42 * var(--hv))) 0%,
-    rgba(210, 225, 255, calc(0.14 * var(--hv))) 45%,
-    rgba(255, 255, 255, 0) 100%
-  );
-}
+.wbtn__spot,
 .wbtn__rim {
-  z-index: 2;
-  padding: 1.4px;
-  background:
-    linear-gradient(rgba(255, 255, 255, calc(0.9 * var(--fl))), rgba(255, 255, 255, calc(0.9 * var(--fl)))),
-    conic-gradient(
-      from calc((var(--la) - 62) * 1deg),
-      rgba(255, 255, 255, 0.14) 0deg,
-      rgba(255, 255, 255, 0.55) 34deg,
-      rgba(255, 255, 255, 1) 62deg,
-      rgba(255, 255, 255, 0.55) 90deg,
-      rgba(255, 255, 255, 0.14) 124deg,
-      rgba(255, 255, 255, 0.12) 180deg,
-      rgba(255, 255, 255, 0.34) 216deg,
-      rgba(235, 244, 255, 0.78) 242deg,
-      rgba(255, 255, 255, 0.34) 268deg,
-      rgba(255, 255, 255, 0.12) 304deg,
-      rgba(255, 255, 255, 0.14) 360deg
-    );
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#000 0 0) content-box exclude,
-    linear-gradient(#000 0 0);
+  display: none;
 }
 .wbtn__face {
   position: relative;
-  z-index: 3;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.55);
 }
 .wbtn__face .icon {
   width: 18px;
   height: 18px;
 }
-.wbtn__glass,
-.wbtn__spot,
-.wbtn__rim,
-.wbtn__face {
-  transition: opacity 0.2s ease;
-}
 .wbtn:focus-visible {
-  outline: 2px solid var(--white);
-  outline-offset: 4px;
+  outline: 2px solid var(--hue);
+  outline-offset: 3px;
 }
-@media (prefers-reduced-motion: reduce) {
-  .wbtn__glass,
-  .wbtn__spot,
-  .wbtn__rim,
-  .wbtn__face {
-    transition: none;
-  }
-}
-
 /* standard progress bar */
 .wprogress {
   display: flex;
@@ -827,8 +722,6 @@ code {
   background: rgba(0, 0, 0, 0.62);
   border-color: var(--line);
   color: var(--white);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
 }
 .menu__list {
   position: absolute;
@@ -1181,7 +1074,6 @@ code {
   position: absolute;
   inset: 0;
   background: rgba(0, 0, 0, 0.84);
-  backdrop-filter: blur(6px);
   animation: fade 0.2s ease;
 }
 .modal__dialog {
@@ -1607,8 +1499,6 @@ code {
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(12, 12, 14, 0.86);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
   color: #f2f2f2;
   font-size: 13px;
@@ -2712,8 +2602,6 @@ code {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
     0 8px 18px -12px rgba(0, 0, 0, 0.9);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
   transition:
     background 0.25s var(--ease),
     border-color 0.25s var(--ease),
@@ -3999,8 +3887,6 @@ code {
   box-shadow:
     inset 1px 0 0 rgba(255, 255, 255, 0.16),
     -14px 10px 30px -14px rgba(0, 0, 0, 0.9);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   transition:
     right var(--dock-t) var(--ease),
     background 0.25s var(--ease),
