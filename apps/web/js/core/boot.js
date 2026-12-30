@@ -98,6 +98,7 @@ window.AQ = window.AQ || {};
     "js/features/ai/ai-assistant.js", // the AI tab (#/ai): ask questions about your own notes
 
     // 5. The app: router and screens. Loaded last because it uses everything above.
+    "js/core/routes.js",
     "js/app.js"
   ];
 

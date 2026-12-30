@@ -1470,7 +1470,7 @@
       if (!last) {
         body.appendChild(emptyNote("Nothing in progress. Pick a lecture to start."));
         var go = el("a", "btn btn--ghost btn--sm", "Browse playlists");
-        go.href = "#/";
+        go.href = AQ.routes.PLAYLISTS;
         body.appendChild(go);
         return;
       }
