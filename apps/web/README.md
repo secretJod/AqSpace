@@ -35,16 +35,18 @@ npm run format:check   # Prettier (npm run format rewrites files)
 
 `apps/api/src/routes/ui-static.js` serves only what the page loads: `.html`, `.css`, `.js`, images and fonts.
 Dot-files, `package.json`, `*.md`, `*.json`, `*.mjs`, `node_modules/` and tooling configs return 404. So a new
-runtime file must be one of those types and live under `css/` or `js/`; config and docs can sit next to them safely.
+runtime file must be one of those types and live under `css/`, `js/` or `fonts/`; config and docs can sit next to them safely.
 
 ## How the UI is organised
 
 ```
 index.html            the only page: page shell, modal markup, every <link>, and the two start-up scripts
 css/
-  styles.css          base: design tokens, top bar, buttons, dialog, playlist grid and rows, split view
+  tokens.css          Noir design tokens: fonts, surfaces, ink, the seven-hue spectrum, one hue per area
+  styles.css          base: top bar, buttons, dialog, playlist grid and rows, split view
+  noir.css            Noir components (buttons, switch, panels, chips, help tips) and every screen's finish; loaded last
   <feature>.css       one file per feature (streak, goals, dashboard, navbar, profile, ...)
-  mirror.css          the glass finish for dashboard panels; loaded late because it overrides dashboard.css
+fonts/                self-hosted Newsreader, Inter Tight and JetBrains Mono (woff2) with their OFL licences
 js/
   core/               data and helpers, no screens
     storage.js        AQ.storage small settings in localStorage, kept separate per signed-in account (loaded first)
@@ -59,8 +61,9 @@ js/
     api.js            AQ.api     talks to apps/api: request(), AI key headers, notes files, health
   ui/                 widgets that are not tied to one feature
     dialog.js         AQ.dialog  the one accessible modal (focus trap, Esc, confirm)
-    water-button.js   AQ.water   the "liquid glass" button
+    water-button.js   AQ.water   the springy primary button ("New playlist", "Smart arrange")
     click-spark.js    AQ.clickspark  the spark burst on every click
+    switch.js         Enter key for on/off switches (checkboxes with role="switch")
   features/           one folder per feature
     playlists/        split view (notes next to the list), Import from YouTube
     player/           YouTube player dialog, saves watch progress

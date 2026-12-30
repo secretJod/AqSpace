@@ -64,6 +64,7 @@ window.AQ = window.AQ || {};
     "js/features/player/player.js",
     "js/ui/water-button.js",
     "js/ui/click-spark.js",
+    "js/ui/switch.js",
     "js/features/smart/smart-magic.js",
     "js/features/playlists/split-view.js",
     "js/features/playlists/import-playlist.js",

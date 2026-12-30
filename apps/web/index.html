@@ -8,20 +8,15 @@
       name="description"
       content="Your lecture playlists: collect YouTube lectures, watch them in order and turn them into hand-drawn notes."
     />
-    <meta name="theme-color" content="#0a0a0a" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;1,400;1,500&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="theme-color" content="#07080a" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23fff'/%3E%3Ctext x='16' y='22' font-size='16' font-family='serif' font-weight='bold' text-anchor='middle' fill='%23000'%3EAQ%3C/text%3E%3C/svg%3E"
     />
     <!-- Styles. Order matters: a later file may override an earlier one.
-         styles.css is the base for the whole app; feature styles follow; mirror.css re-skins the dashboard
-         panels, so it comes after the other dashboard files; profile.css is last so the sign-in screen wins. -->
+         tokens.css holds the Noir design tokens and self-hosted fonts; styles.css is the base for the whole
+         app; feature styles follow; noir.css is last so the Noir components and screen finish win. -->
+    <link rel="stylesheet" href="css/tokens.css" />
     <link rel="stylesheet" href="css/styles.css" />
     <link rel="stylesheet" href="css/legal.css" />
     <link rel="stylesheet" href="css/smart-magic.css" />
@@ -35,7 +30,6 @@
     <link rel="stylesheet" href="css/hud.css" />
     <link rel="stylesheet" href="css/expand.css" />
     <link rel="stylesheet" href="css/achievements.css" />
-    <link rel="stylesheet" href="css/mirror.css" />
     <!-- Settings page (AI keys) and the key setup card -->
     <link rel="stylesheet" href="css/ai.css" />
     <link rel="stylesheet" href="css/ai-assistant.css" />
@@ -43,6 +37,8 @@
     <link rel="stylesheet" href="css/profile.css" />
     <!-- Server-data banner, version footer and the in-browser notes view -->
     <link rel="stylesheet" href="css/local-data.css" />
+    <!-- Noir components (buttons, switch, panels, chips, help tips) and the finish of every screen -->
+    <link rel="stylesheet" href="css/noir.css" />
   </head>
   <body>
     <a class="skip" href="#view">Skip to content</a>
