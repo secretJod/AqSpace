@@ -1,29 +1,24 @@
 /* =====================================================================================================
-   water-button.js - the "liquid glass" button (AQ.water)
+   water-button.js - the springy primary button (AQ.water)
 
    What this file does:
-     Builds the glass button used for "New playlist" and "Smart arrange".
-     Material: a thick clear lens over the dark page. The page behind it is refracted through an SVG
-     feDisplacementMap driven by a displacement map generated at runtime (canvas -> data URL, sized to the
-     button), with a slight per-channel (chromatic) offset, applied with backdrop-filter: url(#id). Only
-     Chromium-based browsers support that; others fall back to a frosted blur with the same highlights.
-       Hover:  the lens swells with a spring (overshoot), the rim and a soft highlight follow the pointer,
-               and the body stretches toward it and wobbles like a viscous drop (damped springs, not noise).
-       Click:  the rim brightens briefly and the refraction swells a touch (the button never shrinks); the
-               action runs immediately and the global click spark (click-spark.js) is the click effect.
+     Builds the primary button used for "New playlist", "Import from YouTube" and "Smart arrange": a solid
+     key in the area's hue (css/styles.css, `.wbtn`) that moves with damped springs.
+       Hover:  the key swells a little with a spring (overshoot) and leans toward the pointer; --hv (0..1)
+               fades in the hue halo.
+       Click:  the action runs immediately; the global click spark (click-spark.js) is the click effect.
        Idle:   no work. The spring loop stops as soon as everything has settled, even while the pointer rests
                on it; the button rect is cached and re-read only after scroll/resize or on enter.
 
    How it fits:
      Loaded after core/ (needs AQ.util). app.js and smart-magic.js place the returned <button> on the page.
-     Styles: the `.wbtn` rules in css/styles.css.
 
    Accessibility:
      It is a real <button>, so keyboard and screen readers work as usual; keyboard focus gets the same
-     highlight as hover. Under prefers-reduced-motion it is static glass and the action runs immediately.
+     swell as hover. Under prefers-reduced-motion it is static and the action runs immediately.
 
    Start reading at:
-     `button()` in section 3; the spring physics in section 1 can be skipped on a first read.
+     `button()` in section 2; the spring physics in section 1 can be skipped on a first read.
    ===================================================================================================== */
 (function () {
   "use strict";
@@ -33,9 +28,6 @@
   function reduced() {
     return reduceMq.matches;
   } // read per button, so a changed OS setting applies without a reload
-  var SVGNS = "http://www.w3.org/2000/svg";
-  var ua = navigator.userAgent || "";
-  var CAN_REFRACT = /\b(Chrome|Chromium|Edg)\//.test(ua) && !/Firefox\//.test(ua); // SVG url() in backdrop-filter
 
   /* shared geometry epoch: cached button rects are re-read after any scroll / resize (one listener for all buttons) */
   var epoch = 0;
@@ -47,11 +39,6 @@
 
   function clamp(v, a, b) {
     return v < a ? a : v > b ? b : v;
-  }
-  function svgEl(tag, attrs) {
-    var n = document.createElementNS(SVGNS, tag);
-    for (var k in attrs) n.setAttribute(k, attrs[k]);
-    return n;
   }
 
   // ===== 1. damped spring (semi-implicit Euler, sub-stepped) =====
@@ -71,136 +58,9 @@
     return Math.abs(this.v) < this.e * 12 && Math.abs(this.t - this.x) < this.e;
   };
 
-  // ===== 2. shared SVG defs: one lens filter per button =====
-  var defs = null;
-  var registry = [];
-  function getDefs() {
-    if (defs && defs.isConnected) return defs;
-    var svg = svgEl("svg", { "aria-hidden": "true", width: "0", height: "0", focusable: "false" });
-    svg.style.cssText = "position:absolute;width:0;height:0;overflow:hidden;pointer-events:none";
-    defs = svgEl("defs", {});
-    svg.appendChild(defs);
-    document.body.appendChild(svg);
-
-    return defs;
-  }
-
-  /* Displacement map for a pill of w x h CSS px (drawn at 2x). RG encode the per-pixel offset, 128 = none.
-     Offset(px) = toward the inside along the edge normal, growing steeply across the bevel (the glass rim
-     bends the page), plus a mild uniform magnification toward the centre (the flat lens body). */
-  var SMAX = 48; // px that a fully encoded channel value stands for (the filter's `scale` multiplies this)
-  function buildMap(w, h) {
-    var S = 2,
-      cw = Math.round(w * S),
-      ch = Math.round(h * S);
-    var c = document.createElement("canvas");
-    c.width = cw;
-    c.height = ch;
-    var ctx = c.getContext("2d");
-    var img = ctx.createImageData(cw, ch),
-      d = img.data;
-    var r = ch / 2,
-      bevel = r * 0.9,
-      EDGE = 21,
-      KMAG = 0.11;
-    for (var y = 0; y < ch; y++) {
-      for (var x = 0; x < cw; x++) {
-        var px = x + 0.5,
-          py = y + 0.5;
-        var qx = clamp(px, r, cw - r),
-          vx = px - qx,
-          vy = py - r;
-        var dist = Math.sqrt(vx * vx + vy * vy),
-          din = r - dist;
-        var dx = 0,
-          dy = 0;
-        if (din > 0) {
-          var t = 1 - clamp(din / bevel, 0, 1);
-          var m = Math.pow(t, 2.2) * EDGE;
-          var nx = dist > 0.001 ? vx / dist : 0,
-            ny = dist > 0.001 ? vy / dist : 0;
-          dx = -nx * m - ((px - cw / 2) / S) * KMAG;
-          dy = -ny * m - ((py - ch / 2) / S) * KMAG;
-        }
-        var i = (y * cw + x) * 4;
-        d[i] = Math.round(128 + 127 * clamp(dx / SMAX, -1, 1));
-        d[i + 1] = Math.round(128 + 127 * clamp(dy / SMAX, -1, 1));
-        d[i + 2] = 128;
-        d[i + 3] = 255;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-    return c.toDataURL("image/png");
-  }
-
-  var filterSeq = 0;
-  function makeLens() {
-    var id = "aq-glass-" + ++filterSeq;
-    var f = svgEl("filter", {
-      id: id,
-      filterUnits: "userSpaceOnUse",
-      x: "0",
-      y: "0",
-      width: "10",
-      height: "10",
-      "color-interpolation-filters": "sRGB"
-    });
-    var image = svgEl("feImage", {
-      x: "0",
-      y: "0",
-      width: "10",
-      height: "10",
-      preserveAspectRatio: "none",
-      result: "map"
-    });
-    f.appendChild(image);
-    var disp = [];
-    [
-      ["R", "1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0 1"],
-      ["G", "0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 0 1"],
-      ["B", "0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 0 1"]
-    ].forEach(function (ch) {
-      f.appendChild(
-        (disp[disp.length] = svgEl("feDisplacementMap", {
-          in: "SourceGraphic",
-          in2: "map",
-          scale: "0",
-          xChannelSelector: "R",
-          yChannelSelector: "G",
-          result: "d" + ch[0]
-        }))
-      );
-      f.appendChild(svgEl("feColorMatrix", { in: "d" + ch[0], type: "matrix", values: ch[1], result: "c" + ch[0] }));
-    });
-    f.appendChild(svgEl("feBlend", { in: "cR", in2: "cG", mode: "screen", result: "rg" }));
-    f.appendChild(svgEl("feBlend", { in: "rg", in2: "cB", mode: "screen" }));
-    getDefs().appendChild(f);
-    var rec = { id: id, node: f, image: image, disp: disp, born: Date.now(), btn: null };
-    registry.push(rec);
-    return rec;
-  }
-  function sweep() {
-    // drop lenses of buttons that left the DOM (the screen is re-rendered on every route)
-    var now = Date.now();
-    registry = registry.filter(function (r) {
-      if (r.btn && !r.btn.isConnected && now - r.born > 3000) {
-        r.node.remove();
-        return false;
-      }
-      return true;
-    });
-  }
-  // per-channel strength: blue bends a touch more than red -> slight chromatic fringe on the rim
-  var CH = [0.9, 1.0, 1.11];
-  function setLens(rec, k) {
-    if (rec.k != null && Math.abs(rec.k - k) < 0.004) return; // skip no-op SVG attribute writes (each one re-runs the backdrop filter)
-    rec.k = k;
-    for (var i = 0; i < 3; i++) rec.disp[i].setAttribute("scale", (SMAX * CH[i] * k).toFixed(2));
-  }
-
-  // ===== 3. the button =====
+  // ===== 2. the button =====
   /**
-   * Build a liquid-glass button.
+   * Build a springy primary button.
    * @param {string} label Visible text (also the accessible name).
    * @param {{icon?: string, iconNode?: Element, cls?: string, onActivate?: function(HTMLButtonElement): void}} [opts]
    *   `icon` is an AQ.util icon name, `iconNode` a ready-made icon, `cls` extra classes,
@@ -209,7 +69,6 @@
    */
   function button(label, opts) {
     opts = opts || {};
-    sweep();
     var btn = el("button", "wbtn" + (opts.cls ? " " + opts.cls : ""));
     btn.type = "button";
     var glass = el("span", "wbtn__glass"),
@@ -227,36 +86,8 @@
       opts.onActivate && opts.onActivate(btn);
     }
 
-    /* lens (refraction) - needs the real size, so it is (re)built when the button is laid out */
-    var lens = null,
-      lensK = 1;
-    if (CAN_REFRACT && typeof ResizeObserver === "function") {
-      var lw = 0,
-        lh = 0;
-      new ResizeObserver(function () {
-        var w = btn.offsetWidth,
-          h = btn.offsetHeight;
-        if (!w || !h || (w === lw && h === lh)) return;
-        lw = w;
-        lh = h;
-        if (!lens) {
-          lens = makeLens();
-          lens.btn = btn;
-        }
-        lens.node.setAttribute("width", w);
-        lens.node.setAttribute("height", h);
-        lens.image.setAttribute("width", w);
-        lens.image.setAttribute("height", h);
-        lens.image.setAttribute("href", buildMap(w, h));
-        setLens(lens, lensK);
-        var v = "url(#" + lens.id + ") blur(0.6px) saturate(1.55) brightness(1.14) contrast(1.05)";
-        glass.style.webkitBackdropFilter = v;
-        glass.style.backdropFilter = v;
-      }).observe(btn);
-    }
-
     if (reduced()) {
-      // static glass, no motion, immediate action
+      // static key, no motion, immediate action
       btn.addEventListener("click", activate);
       return btn;
     }
@@ -272,9 +103,8 @@
       ly = new Spring(-0.7, 80, 13, 0.002); // light direction (rim)
     var mx = new Spring(0, 260, 28, 0.05),
       my = new Spring(0, 260, 28, 0.05); // highlight position (px)
-    var di = new Spring(1, 220, 17, 0.003); // refraction strength
     var fl = new Spring(0, 70, 17, 0.003); // rim brighten on click (~critically damped: no flicker)
-    var springs = [sx, sy, tx, ty, sk, hv, lx, ly, mx, my, di, fl];
+    var springs = [sx, sy, tx, ty, sk, hv, lx, ly, mx, my, fl];
     var hovering = false,
       pressed = false,
       nx = 0,
@@ -333,12 +163,10 @@
       if (pressed) {
         sx.t = base;
         sy.t = base;
-        di.t = 1.35;
-      } // pressed: the lens deepens, the button does NOT shrink
+      } // pressed: the button holds its size, it does NOT shrink
       else {
         sx.t = base * (1 + 0.03 * Math.abs(nx));
         sy.t = base * (1 - 0.02 * Math.abs(nx));
-        di.t = hovering ? 1.2 : 1;
       }
       hv.t = hovering ? 1 : 0;
       if (!hovering) {
@@ -367,8 +195,6 @@
       btn.style.setProperty("--mx", mx.x.toFixed(1) + "px");
       btn.style.setProperty("--my", my.x.toFixed(1) + "px");
       btn.style.setProperty("--la", ((Math.atan2(lx.x, -ly.x) * 180) / Math.PI).toFixed(1));
-      lensK = clamp(di.x, 0.5, 2.4);
-      if (lens) setLens(lens, lensK);
     }
     function tick(now) {
       rafId = 0;
@@ -388,7 +214,6 @@
         ly.step(h);
         mx.step(h);
         my.step(h);
-        di.step(h);
         fl.step(h);
       }
       apply();
@@ -411,7 +236,7 @@
       onPointer(e, true);
       lastX = e.clientX;
       sx.v += 1.2;
-      sy.v -= 0.9; // a little kick: the lens bulges toward you
+      sy.v -= 0.9; // a little kick: the key bulges toward you
       run();
     });
     btn.addEventListener("pointermove", function (e) {
@@ -472,7 +297,6 @@
     btn.addEventListener("click", function () {
       fl.x = 0.5;
       fl.v = 0; // brief soft rim brighten (the button itself is unchanged)
-      di.x = Math.max(di.x, 1.45); // refraction swells a touch, then settles
       run();
       activate(); // the global click spark (click-spark.js) is the click effect
     });
