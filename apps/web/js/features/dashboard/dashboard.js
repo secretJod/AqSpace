@@ -1,139 +1,42 @@
 /* =====================================================================================================
+   dashboard.js - the dashboard screen (AQ.dashboardView) and the "Coming soon" screen (AQ.comingSoonView)
+
    What this file does:
-     The dashboard screen (`AQ.dashboardView`) as a HUD grid of cards. Every card is COMPACT by default
-     (one idea per tile: a sparkline, a rings cluster, a clock arc, a thumbnail ...) and EXPANDS into a
-     full, detailed view (the stacked bar chart with ranges, the 7x24 heatmap, the whole goals list ...).
-     Also the generic "Coming soon" screen (`AQ.comingSoonView`) used by the AI route.
+     Draws the dashboard as a grid of Noir panels. Each panel answers one plain question ("Did you study
+     each day?", "Are you on track this week?") with a sentence, one main number and a "?" that explains
+     it, and each number appears on the page only once:
+       header      greeting, live clock and date, one focus line for today
+       continue    the last lecture in progress, with "Resume at m:ss" (opens the player)
+       weekly      the weekly goal as a ring, status and forecast; the goals editor (goals.js) behind a toggle
+       streak      days in a row, best run, this week's day boxes, the last 30 days behind a toggle
+       today       minutes against today's target, sessions, longest session, deep-work sessions
+       badges      the streak badges (achievements.js) with the next one to unlock
+       trend       minutes per day for 14 or 7 days, against the week before
+       best time   the usual study hour and best weekday, on a 24-hour strip
+       playlists   a short summary of the courses, linking to the Playlists page
+       notes       the latest notes made, linking to each notes page
+       assistant   a way into the AI tab
+       reminders   the sticky notes (sticky-board.js)
 
    How it fits:
-     app.js mounts `AQ.dashboardView` for #/dashboard. Data comes from
-       - AQ.activity   (activity-log.js: minutes per day / hour, sessions)  - optional, every call is guarded
-       - AQ.store      (playlists + watch progress)
-       - AQ.hudMetrics (hud-metrics.js: the derived numbers)                 - optional
-       - AQ.goals / AQ.goalsView (goals.js: data + the full goals list)      - optional
-       - AQ.streakView (streak.js: compact hero card that expands itself)    - optional
-       - AQ.stickyBoard (sticky-board.js: the board card)                    - optional
-     Drawing helpers: AQ.charts (charts.js), AQ.hudGauges (hud-gauges.js), AQ.hud (hud.js) and
-     AQ.neural (neural.js). The expand behaviour comes from expand.js (`AQ.expand.attach`) and the
-     hover / reveal / count-up effects from motion.js (`AQ.motion.*`). All optional: without them the
-     cards are static. Everything is built with DOM APIs and textContent (no innerHTML), so playlist
-     and video titles can never inject markup. Styles: css/dashboard.css, css/hud.css, css/mirror.css.
-
-     `?open=<cardId>` in the page query opens that card's full view right after the dashboard mounts.
+     app.js mounts `AQ.dashboardView` for #/dashboard. The numbers come from AQ.activity (activity-log.js),
+     AQ.streak (streak.js), AQ.goals (goals.js), AQ.store, AQ.notesJobs and AQ.achievements, and the
+     calculations live in metrics.js (AQ.dashMetrics, tested without a browser). Every source is read
+     through `safe()`, so a missing one shows an empty state instead of breaking the page. Text only ever
+     goes in with textContent. Styles: css/dashboard.css on top of the n- components in css/noir.css.
 
    Start reading at:
-     `mount()` in section 6, then `card()` + `attachExpand()` in section 4, then one builder in section 5.
-     Each builder returns { id, node, title, refresh(tot), destroy(), renderFull(container) }.
+     `mount()` at the bottom, then `snapshot()` (section 2) and one panel builder in section 4. Each
+     builder returns { node, render(snap) }; render() redraws the panel's body from a fresh snapshot.
    ===================================================================================================== */
 (function () {
   "use strict";
   var el = AQ.util.el;
-  var DAY = 86400000;
-  var RANGES = [7, 30, 90]; // the segmented control of the expanded "Time studied" card
+  var M = AQ.dashMetrics;
   var SVG_NS = "http://www.w3.org/2000/svg";
+  var DAY = 86400000;
 
-  // One accent colour per card (drives --card-accent: glow, chart colour, rings). The palette is kept
-  // small on purpose: cyan for most cards, amber for the streak, green for goals, paper yellow for the
-  // board. A card's identity comes from its module code (below), not from its colour.
-  var ACCENT = {
-    streak: "#ffb020",
-    today: "#5fd4ff",
-    goals: "#3ddc84",
-    time: "#5fd4ff",
-    best: "#5fd4ff",
-    playlists: "#5fd4ff",
-    continue: "#5fd4ff",
-    split: "#5fd4ff",
-    board: "#ffe27a",
-    vitals: "#5fd4ff"
-  };
-  // The HUD module code shown before every card's name ("MOD.04 // TIME FLOW").
-  var MODULE = {
-    streak: "MOD.01",
-    today: "MOD.02",
-    goals: "MOD.03",
-    time: "MOD.04",
-    best: "MOD.05",
-    playlists: "MOD.06",
-    split: "MOD.07",
-    continue: "MOD.08",
-    board: "MOD.09",
-    vitals: "SYS.00"
-  };
-  function gauges() {
-    return window.AQ && AQ.hudGauges ? AQ.hudGauges : null;
-  }
-  function metrics() {
-    return safe(function () {
-      return AQ.hudMetrics.compute();
-    }, null);
-  }
-
-  // ===== 1. Small helpers (dates, text, motion) =====
-  function pad(n) {
-    return n < 10 ? "0" + n : String(n);
-  }
-  function dayKey(d) {
-    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
-  }
-  function startOfDay(d) {
-    return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  }
-  function daysAgo(n) {
-    var t = startOfDay(new Date());
-    return new Date(t.getTime() - n * DAY);
-  }
-  // "2025-11-12" -> local Date (midnight). Anything else goes through Date().
-  function parseDay(s) {
-    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ""));
-    return m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(s);
-  }
-  function shortDate(d) {
-    try {
-      return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    } catch {
-      return d.toDateString();
-    }
-  }
-  function weekday(d) {
-    try {
-      return d.toLocaleDateString(undefined, { weekday: "short" });
-    } catch {
-      return d.toDateString().slice(0, 3);
-    }
-  }
-  function longDate(d) {
-    try {
-      return d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-    } catch {
-      return d.toDateString();
-    }
-  }
-  function clockTime(d) {
-    try {
-      return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-    } catch {
-      return d.toTimeString().slice(0, 5);
-    }
-  }
-  function fmtMin(min) {
-    return AQ.charts ? AQ.charts.fmtMinutes(min) : Math.round(min) + " min";
-  }
-  // "4h 09m" / "42m": the short HUD form for chips where "4 hr 9 min" would not fit
-  function fmtShort(min) {
-    min = Math.round(+min || 0);
-    return min < 60 ? min + "m" : Math.floor(min / 60) + "h " + pad(min % 60) + "m";
-  }
-  function hourLabel(h) {
-    return AQ.charts ? AQ.charts.hourLabel(h) : h + ":00";
-  }
-  function reducedMotion() {
-    try {
-      return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    } catch {
-      return false;
-    }
-  }
+  // ===== 1. small helpers =====
   function safe(fn, fallback) {
     try {
       var r = fn();
@@ -144,2114 +47,1255 @@
   }
   function svg(tag, attrs) {
     var n = document.createElementNS(SVG_NS, tag);
-    for (var a in attrs) n.setAttribute(a, attrs[a]);
+    for (var k in attrs) n.setAttribute(k, attrs[k]);
     return n;
   }
-  function motion() {
-    return window.AQ && AQ.motion ? AQ.motion : null;
+  function pad(n) {
+    return n < 10 ? "0" + n : String(n);
+  }
+  function dayKey(d) {
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+  }
+  function startOfDay(d) {
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  }
+  function plural(n, word) {
+    return n + " " + word + (n === 1 ? "" : "s");
+  }
+  function link(text, href, cls) {
+    var a = el("a", cls || null, text);
+    a.href = href;
+    return a;
+  }
+  function clock(sec) {
+    return AQ.store.clock(sec);
   }
 
-  // "Good morning" / "Good afternoon" / ... for the current hour
-  function greeting(d) {
-    var h = (d || new Date()).getHours();
-    if (h < 5) return "Good night";
-    if (h < 12) return "Good morning";
-    if (h < 17) return "Good afternoon";
-    return "Good evening";
+  // ===== 2. the data: one plain snapshot per redraw =====
+  function zeros(n) {
+    var z = [];
+    for (var i = 0; i < n; i++) z.push(0);
+    return z;
   }
-
-  // Counts a number up from 0 to `target` inside `node`. Uses motion.js when present, otherwise a local
-  // ease-out; instant when motion is reduced. `format(n)` turns the number into text (default: "123").
-  function countUp(node, target, format) {
-    target = Math.round(+target || 0);
-    // always round the in-between values, otherwise a count-up shows "85.6625..." while animating
-    var userFormat =
-      format ||
-      function (n) {
-        return String(n);
-      };
-    format = function (n) {
-      return userFormat(Math.round(+n || 0));
-    };
-    var m = motion();
-    if (m && typeof m.countUp === "function") {
-      if (
-        safe(function () {
-          m.countUp(node, target, { duration: 800, format: format });
-          return true;
-        }, false)
-      )
-        return;
-    }
-    if (reducedMotion() || target === 0) {
-      node.textContent = format(target);
-      return;
-    }
-    var t0 = 0,
-      dur = 800;
-    function step(ts) {
-      if (!t0) t0 = ts;
-      var p = Math.min(1, (ts - t0) / dur);
-      p = 1 - Math.pow(1 - p, 3); // ease-out
-      node.textContent = format(Math.round(target * p));
-      if (p < 1 && node.isConnected) requestAnimationFrame(step);
-    }
-    requestAnimationFrame(step);
-  }
-
-  // ===== 2. Activity data (AQ.activity when present, otherwise safe empty values) =====
-  // Every function here returns something usable even without activity-log.js, so cards never crash.
-  function activity() {
-    return window.AQ && AQ.activity ? AQ.activity : null;
-  }
-
-  // Fallback when activity-log.js is missing: build day rows from the streak's day records (minutes only).
-  function daysFromStreak(days) {
+  // Minutes per day for the last `n` days, oldest first: the activity log, else the streak's day records.
+  function dayRows(n) {
+    var rows = safe(function () {
+      return AQ.activity.minutesByDay(n);
+    }, null);
+    if (Array.isArray(rows)) return rows;
     var recs = safe(function () {
       return AQ.streak.days();
     }, {});
-    var out = [];
-    for (var i = days - 1; i >= 0; i--) {
-      var d = daysAgo(i),
-        k = dayKey(d),
-        r = recs[k];
-      var min = r ? Math.round(r.minutes || 0) : 0;
-      out.push({ date: k, minutes: min, byKind: { watch: min, notes: 0 } });
+    var out = [],
+      t = startOfDay(new Date());
+    for (var i = n - 1; i >= 0; i--) {
+      var k = dayKey(new Date(t.getFullYear(), t.getMonth(), t.getDate() - i));
+      out.push({ date: k, minutes: recs[k] ? +recs[k].minutes || 0 : 0 });
     }
     return out;
   }
-  function minutesByDay(days) {
-    var a = activity();
-    var rows = a
-      ? safe(function () {
-          return a.minutesByDay(days);
-        }, null)
-      : null;
-    return Array.isArray(rows) ? rows : daysFromStreak(days);
-  }
-  function totals() {
-    var a = activity();
-    var t = a
-      ? safe(function () {
-          return a.totals();
-        }, null)
-      : null;
-    if (t) return t;
-    // sum the fallback rows ourselves
-    var rows = daysFromStreak(60),
-      sum = { today: 0, week: 0, lastWeek: 0, month: 0, allTime: 0 };
-    rows.forEach(function (r, i) {
-      var back = rows.length - 1 - i; // 0 = today
-      sum.allTime += r.minutes;
-      if (back === 0) sum.today += r.minutes;
-      if (back < 7) sum.week += r.minutes;
-      else if (back < 14) sum.lastWeek += r.minutes;
-      if (back < 30) sum.month += r.minutes;
-    });
-    return sum;
-  }
-  function minutesByHour() {
-    var a = activity(),
-      h = a
-        ? safe(function () {
-            return a.minutesByHour();
-          }, null)
-        : null;
-    if (Array.isArray(h) && h.length === 24) return h;
-    var z = [];
-    for (var i = 0; i < 24; i++) z.push(0);
-    return z;
-  }
-  function weekdayHeat() {
-    var a = activity(),
-      m = a
-        ? safe(function () {
-            return a.weekdayHeat();
-          }, null)
-        : null;
-    if (Array.isArray(m) && m.length === 7) return m;
-    var z = [];
-    for (var r = 0; r < 7; r++) {
-      z[r] = [];
-      for (var c = 0; c < 24; c++) z[r][c] = 0;
-    }
-    return z;
-  }
-  function recent(n) {
-    var a = activity(),
-      list = a
-        ? safe(function () {
-            return a.recent(n);
-          }, null)
-        : null;
-    return Array.isArray(list) ? list : [];
-  }
-  function subscribeActivity(fn) {
-    var a = activity();
-    if (!a || typeof a.subscribe !== "function") return null;
-    return safe(function () {
-      return a.subscribe(fn);
-    }, null);
-  }
-  // "playlist" sessions are bookkeeping (0 minutes, no title), so lists only show study time
-  function isStudy(s) {
-    return s && s.kind !== "playlist";
-  }
-  // Sessions of one local day ("YYYY-MM-DD"), newest first.
-  function sessionsOn(dayK) {
-    var d = parseDay(dayK),
-      from = d.getTime(),
-      to = from + DAY;
-    return recent(2000).filter(function (s) {
-      var t = new Date(s.start).getTime();
-      return isStudy(s) && t >= from && t < to;
-    });
-  }
-  // Minutes per day (oldest first) for one playlist over the last `days` days.
-  function minutesByDayForPlaylist(pid, days) {
-    var out = [],
-      index = {};
-    for (var i = days - 1; i >= 0; i--) {
-      index[dayKey(daysAgo(i))] = out.length;
-      out.push(0);
-    }
-    var from = daysAgo(days - 1).getTime();
-    recent(3000).forEach(function (s) {
-      if (!s || s.playlistId !== pid) return;
-      var t = new Date(s.start);
-      if (isNaN(t) || t.getTime() < from) return;
-      var k = dayKey(t);
-      if (index[k] != null) out[index[k]] += +s.minutes || 0;
-    });
-    return out.map(Math.round);
-  }
-  // Notes made this week: `count()` from activity-log.js when it exists, else counted from recent sessions.
-  function notesThisWeek() {
-    var a = activity(),
-      from = daysAgo(6);
-    if (a && typeof a.count === "function")
-      return safe(function () {
-        return a.count("notes", { from: from });
-      }, 0);
-    var n = 0;
-    recent(1000).forEach(function (s) {
-      if (s && s.kind === "notes" && new Date(s.start).getTime() >= from.getTime()) n++;
-    });
-    return n;
-  }
-
-  // ===== 3. Store data (playlists, watch progress) =====
-  // Every playlist with its progress, most complete first.
-  function courseRows() {
-    var S = AQ.store;
-    return S.all()
-      .map(function (p) {
-        var pr = S.progress(p);
-        return { id: p.id, name: p.name, pct: pr.pct, done: pr.done, total: pr.total, timeText: S.progressTime(pr) };
-      })
-      .sort(function (a, b) {
-        return b.pct - a.pct;
-      });
-  }
-  // Videos with a watch record, newest first: [{playlist, video, info}]. Unfinished ones rank first
-  // when `partialFirst` is set (the "continue learning" pick).
-  function watchedList(n, partialFirst) {
+  // Videos with a watch record, newest first, unfinished ones before finished ones.
+  function inProgress() {
     var S = AQ.store,
       out = [];
     S.all().forEach(function (p) {
-      p.videos.forEach(function (v) {
+      p.videos.forEach(function (v, i) {
         var w = S.watchInfo(v.id, AQ.util.parseDuration(v.duration));
-        if (!w.updated || w.pos < 1) return;
-        out.push({ playlist: p, video: v, info: w });
+        if (w.updated && w.pos >= 1) out.push({ playlist: p, video: v, index: i, info: w });
       });
     });
     out.sort(function (a, b) {
-      if (partialFirst && (a.info.state === "partial") !== (b.info.state === "partial"))
-        return a.info.state === "partial" ? -1 : 1;
+      if ((a.info.state === "partial") !== (b.info.state === "partial")) return a.info.state === "partial" ? -1 : 1;
       return b.info.updated - a.info.updated;
     });
-    return out.slice(0, n);
+    return out;
   }
-  function lastWatched() {
-    return watchedList(1, true)[0] || null;
-  }
-  function lecturesFinished() {
+  // Lectures finished since `from` (a video's last update counts as the moment it was finished).
+  function finishedSince(from) {
     var S = AQ.store,
       seen = {},
       n = 0;
     S.all().forEach(function (p) {
       p.videos.forEach(function (v) {
-        if (!seen[v.id]) {
-          seen[v.id] = 1;
-          if (S.isWatched(v.id)) n++;
-        }
+        if (seen[v.id]) return;
+        seen[v.id] = 1;
+        var w = S.watchInfo(v.id);
+        if (w.done && w.updated >= from) n++;
       });
     });
     return n;
   }
-  // Minutes per playlist from the activity sessions of the last 30 days; otherwise watched seconds from the store.
-  // Returns { labels, values, ids, total } (at most 5 named slices + "Other").
-  function timeByPlaylist() {
-    var S = AQ.store,
-      names = {},
-      min = {};
-    S.all().forEach(function (p) {
-      names[p.id] = p.name;
-    });
-    var from = daysAgo(29).getTime();
-    recent(1000).forEach(function (s) {
-      if (!s || !s.playlistId || !names[s.playlistId]) return;
-      if (new Date(s.start).getTime() < from) return;
-      min[s.playlistId] = (min[s.playlistId] || 0) + (+s.minutes || 0);
-    });
-    var ids = Object.keys(min);
-    if (!ids.length) {
-      S.all().forEach(function (p) {
-        var pr = S.progress(p);
-        if (pr.watchedSec > 30) min[p.id] = pr.watchedSec / 60;
+  // The newest notes, one per video, that still belong to a playlist.
+  function recentNotes(sessions, n) {
+    var seen = {},
+      out = [];
+    sessions.forEach(function (s) {
+      if (out.length >= n || s.kind !== "notes" || !s.videoId || seen[s.videoId]) return;
+      var p = s.playlistId && AQ.store.get(s.playlistId);
+      if (!p) return;
+      seen[s.videoId] = 1;
+      var i = AQ.store.indexOfVideo(p, s.videoId);
+      out.push({
+        playlist: p,
+        videoId: s.videoId,
+        title: i >= 0 ? p.videos[i].title : s.title || "Lecture",
+        start: s.start
       });
-      ids = Object.keys(min);
-    }
-    ids.sort(function (a, b) {
-      return min[b] - min[a];
     });
-    var labels = [],
-      values = [],
-      keep = [],
-      other = 0,
-      total = 0;
-    ids.forEach(function (id, i) {
-      total += min[id];
-      if (i < 5) {
-        labels.push(names[id]);
-        values.push(Math.round(min[id]));
-        keep.push(id);
-      } else other += min[id];
-    });
-    if (other > 0) {
-      labels.push("Other");
-      values.push(Math.round(other));
-      keep.push(null);
-    }
-    return { labels: labels, values: values, ids: keep, total: Math.round(total) };
-  }
-  // The goals with their progress: [{goal, pr}] (empty without goals.js).
-  function goalRows() {
-    return safe(function () {
-      var G = AQ.goals;
-      if (!G || typeof G.list !== "function" || typeof G.progress !== "function") return [];
-      return G.list()
-        .map(function (g) {
-          return { goal: g, pr: G.progress(g) };
-        })
-        .filter(function (x) {
-          return x.pr;
-        });
-    }, []);
+    return out;
   }
 
-  // ===== 4. Card shell + expand plumbing =====
-  // <section class="dash__card dash__card--<id>" data-card=<id>> with an eyebrow + title row and an
-  // "open" glyph. `aside` is an optional right-hand control (replaces the glyph).
-  function card(id, eyebrow, title, aside) {
-    var s = el("section", "dash__card dash__card--" + id);
-    s.setAttribute("data-card", id);
-    s.setAttribute("aria-label", title || eyebrow);
-    s.style.setProperty("--card-accent", ACCENT[id] || "#ffffff");
-    var head = el("div", "dash__card-head");
-    var txt = el("div", "dash__card-text");
-    if (eyebrow) {
-      var tag = el("p", "dash__tag");
-      if (MODULE[id]) {
-        tag.appendChild(el("span", "dash__code", MODULE[id]));
-        tag.appendChild(el("span", "dash__slash", " // "));
-      }
-      tag.appendChild(el("span", null, eyebrow));
-      txt.appendChild(tag);
-    }
-    if (title) txt.appendChild(el("h2", "dash__card-title", title));
-    head.appendChild(txt);
-    if (aside) head.appendChild(aside);
+  /**
+   * Reads every source once and works out what the panels show.
+   * @returns {object} a plain record; see the panel builders for the fields each one uses
+   */
+  function snapshot() {
+    var now = new Date(),
+      t0 = startOfDay(now).getTime(),
+      tIdx = M.todayIndex(now),
+      monday = t0 - tIdx * DAY;
+    var rows30 = dayRows(30);
+    var totals = safe(function () {
+      return AQ.activity.totals();
+    }, null) || { today: 0, week: 0, lastWeek: 0 };
+    var sessions = safe(function () {
+      return AQ.activity.recent(5000);
+    }, []).filter(function (s) {
+      return s && s.kind !== "playlist"; // "playlist" entries are bookkeeping with no study time
+    });
+    var since = function (ms) {
+      return sessions.filter(function (s) {
+        return new Date(s.start).getTime() >= ms;
+      });
+    };
+    var goals = safe(function () {
+      return AQ.goals.list();
+    }, []);
+    var T = M.targets(goals);
+    var weekMinutes = zeros(7);
+    for (var i = 0; i <= tIdx; i++) weekMinutes[i] = +rows30[rows30.length - 1 - (tIdx - i)].minutes || 0;
+    var streak = safe(function () {
+      return AQ.streak.stats();
+    }, null) || { current: 0, longest: 0 };
+    var badgeDefs = safe(function () {
+      return AQ.achievements.list();
+    }, []).filter(function (d) {
+      return d.number > 0;
+    });
+    var playlists = safe(function () {
+      return AQ.store.all();
+    }, []);
+    return {
+      now: now,
+      tIdx: tIdx,
+      targets: T,
+      todayMinutes: Math.round(totals.today),
+      weekMinutes: Math.round(totals.week),
+      lastWeekMinutes: Math.round(totals.lastWeek),
+      week: weekMinutes,
+      rows30: rows30,
+      todaySessions: since(t0).length,
+      stats30: M.sessionStats(since(t0 - 29 * DAY)),
+      byHour: safe(function () {
+        return AQ.activity.minutesByHour();
+      }, zeros(24)),
+      heat: safe(function () {
+        return AQ.activity.weekdayHeat();
+      }, []),
+      streak: streak,
+      badges: M.badges(badgeDefs, streak),
+      goalsCount: goals.length,
+      finishedWeek: safe(function () {
+        return finishedSince(monday);
+      }, 0),
+      notesWeek: since(monday).filter(function (s) {
+        return s.kind === "notes";
+      }).length,
+      progress: safe(inProgress, []),
+      playlists: playlists,
+      notes: safe(function () {
+        return recentNotes(sessions, 5);
+      }, []),
+      notesReady: safe(function () {
+        return AQ.notesJobs.readyIds().length;
+      }, 0),
+      sessions: sessions
+    };
+  }
+
+  // ===== 3. shared pieces =====
+  var uidN = 0;
+  function uid(prefix) {
+    uidN += 1;
+    return prefix + "-" + uidN;
+  }
+
+  /** A "?" that explains a figure in plain words, on hover and on keyboard focus. */
+  function help(text) {
+    var id = uid("dash-help");
+    var wrap = el("span", "n-help");
+    var btn = el("button", "n-help__btn", "?");
+    btn.type = "button";
+    btn.setAttribute("aria-label", "What does this show?");
+    btn.setAttribute("aria-describedby", id);
+    var tip = el("span", "n-help__tip", text);
+    tip.id = id;
+    tip.setAttribute("role", "tooltip");
+    wrap.appendChild(btn);
+    wrap.appendChild(tip);
+    return wrap;
+  }
+
+  /**
+   * A panel: <section class="n-panel n-hue-*"> with an eyebrow, a title (the plain question), a help tip
+   * and optional tools on the right. Returns { node, title, body, tools } where body is redrawn by render().
+   */
+  function panel(opts) {
+    var s = el("section", "n-panel n-hue-" + opts.hue + " dash-panel dash-" + opts.id + " n-span-" + opts.span);
+    s.id = "dash-" + opts.id;
+    var head = el("header", "n-panel__head");
+    var left = el("div");
+    left.appendChild(el("p", "n-eyebrow", opts.eyebrow));
+    var h = el("h2", "n-panel__title");
+    h.id = s.id + "-title";
+    var title = el("span", null, opts.title || "");
+    h.appendChild(title);
+    if (opts.help) h.appendChild(help(opts.help));
+    left.appendChild(h);
+    head.appendChild(left);
+    var tools = el("div", "n-panel__tools");
+    head.appendChild(tools);
     s.appendChild(head);
+    s.setAttribute("aria-labelledby", h.id);
+    var body = el("div", "dash-panel__body");
+    s.appendChild(body);
+    return { node: s, title: title, body: body, tools: tools };
+  }
+
+  /** A fine progress rule. The fill grows with a transform (scaleX), from zero on first draw. */
+  function meter(value, max, label) {
+    var frac = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
+    var m = el("div", "n-meter");
+    m.setAttribute("role", "progressbar");
+    m.setAttribute("aria-label", label);
+    m.setAttribute("aria-valuemin", "0");
+    m.setAttribute("aria-valuemax", String(Math.round(max)));
+    m.setAttribute("aria-valuenow", String(Math.round(Math.min(value, max))));
+    var f = el("span", "n-meter__fill");
+    f.style.transform = "scaleX(0)";
+    m.appendChild(f);
+    requestAnimationFrame(function () {
+      f.style.transform = "scaleX(" + frac + ")";
+    });
+    return m;
+  }
+
+  /** A ring (weekly goal). Decorative: the figure beside it carries the numbers in words. */
+  function ring(frac) {
+    var R = 52,
+      C = 2 * Math.PI * R;
+    var s = svg("svg", { viewBox: "0 0 120 120", class: "n-ring", "aria-hidden": "true", focusable: "false" });
+    s.appendChild(svg("circle", { cx: "60", cy: "60", r: String(R), class: "n-ring__track" }));
+    var fill = svg("circle", {
+      cx: "60",
+      cy: "60",
+      r: String(R),
+      class: "n-ring__fill",
+      transform: "rotate(-90 60 60)",
+      "stroke-dasharray": C.toFixed(1),
+      "stroke-dashoffset": C.toFixed(1)
+    });
+    s.appendChild(fill);
+    requestAnimationFrame(function () {
+      fill.setAttribute("stroke-dashoffset", (C * (1 - Math.max(0, Math.min(1, frac)))).toFixed(1));
+    });
     return s;
   }
-  function emptyNote(text) {
-    return el("p", "dash__empty muted", text);
+
+  /** A big number with its unit: "12 days in a row". */
+  function big(num, unit, side) {
+    var wrap = el("div", "n-big");
+    var fig = el("p", "n-big__fig");
+    fig.appendChild(el("span", "n-big__num", String(num)));
+    fig.appendChild(el("span", "n-big__unit", unit));
+    wrap.appendChild(fig);
+    if (side) wrap.appendChild(el("p", "n-big__side", side));
+    return wrap;
   }
 
-  // The small "open" button in the card head: keyboard users always get a real button, whatever expand.js
-  // does with the card itself. Clicking it must not bubble, or the card would open twice.
-  function openButton(c) {
-    var b = AQ.util.button("", { cls: "dash__open", icon: "external", aria: "Open " + (c.title || c.id) + " in full" });
-    b.addEventListener("click", function (e) {
-      e.stopPropagation();
-      openCard(c);
+  /** A definition list of plain rows: [[label, value, note?], ...]. */
+  function rows(list) {
+    var dl = el("dl", "dash-rows");
+    list.forEach(function (r) {
+      var d = el("div");
+      var dt = el("dt", null, r[0]);
+      if (r[2]) dt.appendChild(el("span", "dash-rows__note", r[2]));
+      d.appendChild(dt);
+      d.appendChild(el("dd", "n-num", r[1]));
+      dl.appendChild(d);
+    });
+    return dl;
+  }
+
+  /** A button styled as a Noir button. */
+  function nbtn(text, variant, onClick) {
+    var b = el("button", "n-btn n-btn--md n-btn--" + variant, text);
+    b.type = "button";
+    if (onClick) b.addEventListener("click", onClick);
+    return b;
+  }
+  function nlink(text, href, variant) {
+    return link(text, href, "n-btn n-btn--md n-btn--" + variant);
+  }
+
+  /** An on/off switch with its visible label. */
+  function toggle(label, checked, onChange) {
+    var wrap = el("label", "dash-switch");
+    var input = el("input", "n-switch");
+    input.type = "checkbox";
+    input.setAttribute("role", "switch");
+    input.checked = checked;
+    input.addEventListener("change", function () {
+      onChange(input.checked);
+    });
+    wrap.appendChild(input);
+    wrap.appendChild(el("span", null, label));
+    return wrap;
+  }
+
+  /** A show / hide control for a region below it (keyboard: Enter and Space, as a button). */
+  function disclosure(showText, hideText, region, isOpen, onToggle) {
+    var id = region.id || (region.id = uid("dash-region"));
+    var b = el("button", "dash-expand");
+    b.type = "button";
+    b.setAttribute("aria-controls", id);
+    var label = el("span");
+    b.appendChild(label);
+    var chev = svg("svg", { viewBox: "0 0 10 10", width: "10", height: "10", "aria-hidden": "true" });
+    chev.appendChild(
+      svg("path", { d: "M1.5 3.5 5 7l3.5-3.5", fill: "none", stroke: "currentColor", "stroke-width": "1.4" })
+    );
+    b.appendChild(chev);
+    function set(open) {
+      b.setAttribute("aria-expanded", String(open));
+      label.textContent = open ? hideText : showText;
+      region.hidden = !open;
+    }
+    set(isOpen);
+    b.addEventListener("click", function () {
+      var open = b.getAttribute("aria-expanded") !== "true";
+      set(open);
+      if (onToggle) onToggle(open);
     });
     return b;
   }
-  // Wire a card to expand.js. Without expand.js the card stays a static tile (no open glyph).
-  function attachExpand(c) {
-    var X = window.AQ && AQ.expand;
-    if (!X || typeof X.attach !== "function" || typeof c.renderFull !== "function") {
-      c.node.classList.add("dash__card--static");
-      return;
+
+  // ===== 4. the panels =====
+
+  // --- 4a. header: greeting, focus line and a live clock --------------------------------------------------
+  // The clock ticks on its own every second and only changes its own text, never the rest of the page.
+  function buildHeader() {
+    var head = el("header", "dash-head");
+    var hello = el("div", "dash-head__hello");
+    var h1 = el("h1", "dash-head__title");
+    var focus = el("p", "dash-head__focus");
+    hello.appendChild(h1);
+    hello.appendChild(focus);
+    head.appendChild(hello);
+
+    var clk = el("div", "dash-clock");
+    var time = el("time", "dash-clock__time n-num");
+    var date = el("p", "dash-clock__date");
+    clk.appendChild(time);
+    clk.appendChild(date);
+    head.appendChild(clk);
+
+    function firstName() {
+      var n = safe(function () {
+        return AQ.boot.status.user.name;
+      }, "");
+      return String(n).trim().split(/\s+/)[0] || "";
     }
-    c.handle = safe(function () {
-      return X.attach(c.node, {
-        title: c.title,
-        renderFull: function (container) {
-          return c.renderFull(container);
-        },
-        onOpen: function () {
-          c.node.classList.add("is-open");
-        },
-        onClose: function () {
-          c.node.classList.remove("is-open");
-        }
-      });
-    }, null);
-    c.node.classList.add("is-expandable");
-    var head = c.node.querySelector(".dash__card-head");
-    if (head && !head.querySelector(".dash__open")) head.appendChild(openButton(c));
-  }
-  function openCard(c) {
-    if (c.handle && typeof c.handle.open === "function") {
-      safe(function () {
-        c.handle.open();
-      });
-      return;
-    }
-    // no handle API: expand.js listens to clicks on the card itself
-    c.node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-  }
-  // Hover spotlight + tilt from motion.js (no-ops without it or with reduced motion).
-  // Returns the effect handles ({destroy}) so mount() can clean them up.
-  function decorate(node, tiltMax) {
-    var m = motion(),
-      out = [];
-    if (!m) return out;
-    if (typeof m.spotlight === "function")
-      out.push(
-        safe(function () {
-          return m.spotlight(node);
-        }, null)
-      );
-    if (typeof m.tilt === "function" && !reducedMotion())
-      out.push(
-        safe(function () {
-          return m.tilt(node, { max: tiltMax || 3 });
-        }, null)
-      );
-    return out;
-  }
-  // A labelled number used in several full views: <div class="dstat"><p class="dstat__num">..</p><p class="dstat__label">..</p></div>
-  function stat(value, label, accent) {
-    var d = el("div", "dstat");
-    if (accent) d.style.setProperty("--card-accent", accent);
-    d.appendChild(el("p", "dstat__num", value));
-    d.appendChild(el("p", "dstat__label", label));
-    return d;
-  }
-  // The kind glyph of a session row (play / notes / plus).
-  function kindGlyph(kind) {
-    var g = el("span", "session__kind session__kind--" + (kind || "other"));
-    g.appendChild(AQ.util.icon(kind === "notes" ? "notes" : kind === "watch" ? "play" : "plus"));
-    return g;
-  }
-
-  // ===== 5. Card builders =====
-
-  // --- 5a. header (greeting + date + a "focus for today" sentence) ---------------------------------
-  // The most urgent open goal (goals.js: status + pace), otherwise derived from this week's minutes.
-  function focusLine(tot) {
-    var fromGoals = safe(function () {
-      var open = goalRows().filter(function (x) {
-        return x.pr.status !== "done";
-      });
-      if (!open.length) return null;
-      var rank = { behind: 0, "on track": 1, ahead: 2 }; // "behind" goals first
-      open.sort(function (a, b) {
-        return (rank[a.pr.status] || 0) - (rank[b.pr.status] || 0);
-      });
-      var top = open[0];
-      return "Focus for today: " + top.goal.title + (top.pr.pace ? " — " + top.pr.pace : "") + ".";
-    }, null);
-    if (fromGoals) return fromGoals;
-    var avg = Math.round(tot.week / 7);
-    if (!tot.allTime) return "Focus for today: watch one lecture and start your streak.";
-    if (tot.today >= Math.max(15, avg)) return "Focus for today: you are already ahead of your daily average. Nice.";
-    return "Focus for today: about " + fmtMin(Math.max(15, avg)) + " keeps you on your weekly pace.";
-  }
-  // The "command bar": greeting + focus line on the left, a live hh:mm:ss clock + date on the right,
-  // and a one-line system log under it (AQ.hud.ticker from hud.js, or a small local rotation).
-  // Returns { node, destroy() } because the clock and the log run timers.
-  function hhmmss(d) {
-    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
-  }
-  function buildHeader(tot, getLogLines) {
-    var head = el("header", "dash__head");
-    var left = el("div", "dash__hello");
-    left.appendChild(el("p", "dash__sys", "AQSPACE // COMMAND DECK"));
-    var title = el("h1", "pagetitle dash__title", greeting());
-    title.tabIndex = -1; // so dialogs can move focus here when they close
-    title.setAttribute("data-focus-fallback", "");
-    left.appendChild(title);
-    left.appendChild(el("p", "dash__focus", focusLine(tot)));
-    head.appendChild(left);
-
-    var right = el("div", "dash__clockbox");
-    var clock = el("p", "dash__clock", hhmmss(new Date()));
-    // role=timer with aria-live off: a clock that ticks every second must not flood screen readers
-    clock.setAttribute("role", "timer");
-    clock.setAttribute("aria-live", "off");
-    right.appendChild(clock);
-    var date = el("p", "dash__date", longDate(new Date()).toUpperCase());
-    right.appendChild(date);
-    head.appendChild(right);
-
-    // the system log repeats numbers shown on the cards, so it is decoration for screen readers
-    var log = el("div", "dash__log");
-    log.setAttribute("aria-hidden", "true");
-    log.appendChild(el("span", "dash__log-tag", "SYS.LOG"));
-    var logLine = el("div", "dash__log-line");
-    log.appendChild(logLine);
-    head.appendChild(log);
-
-    var timer = setInterval(function () {
+    function tick() {
       var d = new Date();
-      clock.textContent = hhmmss(d);
-      if (d.getSeconds() === 0) date.textContent = longDate(d).toUpperCase();
-    }, 1000);
-    // the system log: hud.js's typed ticker when it exists, otherwise rotate the lines every 4 s
-    // (and not at all under reduced motion)
-    var hudTicker = null,
-      logTimer = 0;
-    if (window.AQ && AQ.hud && typeof AQ.hud.ticker === "function")
-      hudTicker = safe(function () {
-        return AQ.hud.ticker(logLine, getLogLines);
-      }, null);
-    if (!hudTicker) {
-      var i = 0;
-      var show = function () {
-        var lines = safe(getLogLines, []);
-        if (lines.length) {
-          logLine.textContent = lines[i % lines.length];
-          i++;
-        }
-      };
-      show();
-      if (!reducedMotion()) logTimer = setInterval(show, 4000);
+      time.textContent = pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+      time.dateTime = d.toISOString();
+      date.textContent = safe(function () {
+        return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+      }, d.toDateString());
     }
+    tick();
     return {
       node: head,
-      destroy: function () {
-        clearInterval(timer);
-        clearInterval(logTimer);
-        if (hudTicker && hudTicker.destroy)
-          safe(function () {
-            hudTicker.destroy();
-          });
-      }
-    };
-  }
-  // The lines of the system log: short, factual, from the live metrics.
-  function logLines() {
-    var m = metrics();
-    if (!m) return ["SYSTEM ONLINE"];
-    var out = [
-      "FOCUS SCORE " + m.focus + "/100 · CONSISTENCY " + m.consistency + "%",
-      "THIS WEEK " + fmtMin(m.totals.week).toUpperCase() + " · FORECAST " + fmtMin(m.projected).toUpperCase(),
-      "MOMENTUM " + (m.momentum >= 0 ? "+" : "") + m.momentum + "% VS PREVIOUS 7 DAYS",
-      "DEEP-WORK SESSIONS (30D) " + m.deepWork + " · LONGEST " + fmtMin(m.longest).toUpperCase()
-    ];
-    if (m.peakHour >= 0)
-      out.push(
-        "PEAK HOUR " +
-          hourLabel(m.peakHour).toUpperCase() +
-          (m.bestWeekday ? " · BEST DAY " + m.bestWeekday.toUpperCase() : "")
-      );
-    if (m.milestone) out.push("NEXT MILESTONE " + m.milestone.name.toUpperCase() + " IN " + m.milestone.days + " DAYS");
-    if (m.finish) out.push("ETA " + m.finish.name.toUpperCase() + " · " + m.finish.label.toUpperCase());
-    return out;
-  }
-
-  // --- 5b. streak hero (streak.js draws it; compact mode expands itself) ---------------------------
-  function buildStreak() {
-    var slot = el("section", "dash__card dash__card--bare dash__card--streak");
-    slot.setAttribute("aria-label", "Your streak");
-    slot.setAttribute("data-card", "streak");
-    slot.style.setProperty("--card-accent", ACCENT.streak);
-    var view = null;
-    if (AQ.streakView && typeof AQ.streakView.mount === "function")
-      view = safe(function () {
-        return AQ.streakView.mount(slot, { mode: "compact" });
-      }, null);
-    if (!view) {
-      slot.classList.add("dash__card--soon");
-      slot.appendChild(el("p", "dash__tag", "Streak"));
-      slot.appendChild(el("p", "dash__empty muted", "Your daily streak will show up here."));
-    }
-    return {
-      id: "streak",
-      node: slot,
-      title: "Streak",
-      destroy: function () {
-        if (view && view.destroy)
-          safe(function () {
-            view.destroy();
-          });
+      tick: tick,
+      render: function (snap) {
+        var name = firstName();
+        h1.textContent = M.greeting(snap.now.getHours()) + (name ? ", " + name : "");
+        var T = snap.targets;
+        var pace = M.paceToday(snap.weekMinutes, snap.todayMinutes, T.weekly, T.daily, snap.now);
+        focus.textContent = M.focusLine({
+          todayMinutes: snap.todayMinutes,
+          weekMinutes: snap.weekMinutes,
+          pace: pace,
+          hasWeekly: T.hasWeekly
+        });
       }
     };
   }
 
-  // --- 5c. Today: minutes today as the hero number + three small stats --------------------------------
-  // Full: the four numbers big, this month / all time, and today's sessions as a timeline.
-  function buildToday() {
-    var wrap = card("today", "Today", null);
-    var hero = el("div", "today__hero");
-    var num = el("p", "today__num", "0");
-    hero.appendChild(num);
-    hero.appendChild(el("p", "today__label", "minutes today"));
-    var delta = el("p", "today__delta");
-    hero.appendChild(delta);
-    wrap.appendChild(hero);
-    var rows = el("ul", "today__rows");
-    function row(label) {
-      var li = el("li", "today__row");
-      var v = el("span", "today__val", "0");
-      li.appendChild(v);
-      li.appendChild(el("span", "today__key", label));
-      rows.appendChild(li);
-      return v;
-    }
-    var avg = row("daily avg · 30d"),
-      longest = row("longest session"),
-      deep = row("deep-work sessions · 30d");
-    wrap.appendChild(rows);
-    var G = gauges(),
-      numTicker = G ? G.ticker(num) : null;
-
-    var last = null;
-    function refresh(tot) {
-      last = tot;
-      if (numTicker) numTicker.set(String(Math.round(tot.today)));
-      else countUp(num, tot.today);
-      var m = metrics() || { dailyAvg: 0, longest: 0, deepWork: 0 };
-      avg.textContent = fmtMin(m.dailyAvg);
-      longest.textContent = fmtMin(m.longest);
-      deep.textContent = String(m.deepWork);
-      var diff = tot.week - tot.lastWeek;
-      delta.className = "today__delta " + (diff > 0 ? "is-up" : diff < 0 ? "is-down" : "is-flat");
-      delta.textContent = (diff > 0 ? "↑ " : diff < 0 ? "↓ " : "→ ") + fmtMin(Math.abs(diff)) + " vs last week";
-    }
-    function renderFull(container) {
-      var tot = last || totals();
-      var box = el("div", "dfull dfull--today");
-      var grid = el("div", "dfull__stats");
-      grid.appendChild(stat(fmtMin(tot.today), "today", ACCENT.today));
-      grid.appendChild(stat(fmtMin(tot.week), "this week", ACCENT.time));
-      grid.appendChild(stat(String(notesThisWeek()), "notes this week", ACCENT.streak));
-      grid.appendChild(stat(String(lecturesFinished()), "lectures finished", ACCENT.goals));
-      grid.appendChild(stat(fmtMin(tot.month), "this month", ACCENT.best));
-      grid.appendChild(stat(fmtMin(tot.allTime), "all time", ACCENT.split));
-      box.appendChild(grid);
-      box.appendChild(el("h3", "dfull__h", "Today's sessions"));
-      var list = el("ul", "sessions sessions--full");
-      var todays = sessionsOn(dayKey(new Date()));
-      if (!todays.length) list.appendChild(emptyNote("Nothing yet today. Open a lecture and it shows up here."));
-      todays.forEach(function (s) {
-        list.appendChild(sessionRow(s));
-      });
-      box.appendChild(list);
-      container.appendChild(box);
-      return {
-        destroy: function () {
-          box.remove();
-        }
-      };
-    }
-    return { id: "today", node: wrap, title: "Today", refresh: refresh, renderFull: renderFull };
-  }
-
-  // --- 5d. Goals: rings cluster (nested rings, one per goal) + "1 of 2 on track" ----------------------
-  // Full: the complete goals card from goals.js (list, add / edit / delete, confetti).
-  // Instrument-style: three thin concentric arcs in cyan/steel tints (outer -> inner), each with a
-  // fine tick scale and its % read-out at the arc's start; the legend squares match.
-  var RING_COLORS = ["#5fd4ff", "#2f8fb3", "#8aa4b8"];
-  function ringsCluster(rows) {
-    var size = 140,
-      cx = size / 2,
-      stroke = 3,
-      gap = 13;
-    var s = svg("svg", {
-      viewBox: "0 0 " + size + " " + size,
-      class: "rings is-inst",
-      "aria-hidden": "true",
-      focusable: "false"
-    });
-    // outer scale: 40 ticks, major every 10%
-    for (var t = 0; t < 40; t++) {
-      var ang = (t / 40) * Math.PI * 2 - Math.PI / 2,
-        major = t % 4 === 0,
-        r0 = size / 2 - 1,
-        r1 = r0 - (major ? 6 : 3);
-      s.appendChild(
-        svg("line", {
-          class: "rings__tick" + (major ? " is-major" : ""),
-          x1: (cx + r0 * Math.cos(ang)).toFixed(2),
-          y1: (cx + r0 * Math.sin(ang)).toFixed(2),
-          x2: (cx + r1 * Math.cos(ang)).toFixed(2),
-          y2: (cx + r1 * Math.sin(ang)).toFixed(2)
-        })
-      );
-    }
-    rows.slice(0, 3).forEach(function (x, i) {
-      var r = size / 2 - 14 - i * gap,
-        c = 2 * Math.PI * r;
-      var color = RING_COLORS[i],
-        pct = Math.min(1, Math.max(0, x.pr.percent / 100));
-      s.appendChild(svg("circle", { class: "rings__track", cx: cx, cy: cx, r: r }));
-      var bar = svg("circle", {
-        class: "rings__bar",
-        cx: cx,
-        cy: cx,
-        r: r,
-        stroke: color,
-        "stroke-width": stroke,
-        "stroke-dasharray": c,
-        "stroke-dashoffset": c
-      });
-      s.appendChild(bar);
-      // final value at once; the draw-in is a CSS keyframe from --c (full circle) so a rebuild never leaves it empty
-      bar.setAttribute("stroke-dashoffset", c * (1 - pct));
-      bar.style.setProperty("--c", String(c));
-      // end marker: a short radial notch at the value
-      var ea = pct * Math.PI * 2 - Math.PI / 2;
-      s.appendChild(
-        svg("line", {
-          class: "rings__end",
-          stroke: color,
-          x1: (cx + (r - 4) * Math.cos(ea)).toFixed(2),
-          y1: (cx + (r - 4) * Math.sin(ea)).toFixed(2),
-          x2: (cx + (r + 4) * Math.cos(ea)).toFixed(2),
-          y2: (cx + (r + 4) * Math.sin(ea)).toFixed(2)
-        })
-      );
-      var lab = svg("text", {
-        class: "rings__pct",
-        x: cx - 3,
-        y: (cx - r + 3).toFixed(1),
-        "text-anchor": "end",
-        fill: color
-      });
-      lab.textContent = Math.round(pct * 100) + "%";
-      s.appendChild(lab);
-    });
-    return s;
-  }
-  function buildGoals() {
-    var wrap = card("goals", "Objectives", "Set a target");
-    var title = wrap.querySelector(".dash__card-title");
-    var body = el("div", "goals");
-    wrap.appendChild(body);
-    function refresh() {
-      body.textContent = "";
-      var rows = goalRows();
-      var onTrack = 0,
-        open = 0;
-      rows.forEach(function (x) {
-        if (x.pr.status !== "done") {
-          open++;
-          if (x.pr.status !== "behind") onTrack++;
-        }
-      });
-      title.textContent = !rows.length
-        ? "Set a target"
-        : !open
-          ? "Everything done"
-          : onTrack + " of " + open + " on track";
-      if (!rows.length) {
-        body.appendChild(
-          emptyNote(
-            AQ.goals
-              ? "Finish a playlist by a date, study 30 min a day, or tick off a checklist."
-              : "Set a target and track it here."
-          )
-        );
-        return;
-      }
-      // order: open goals first (behind, on track, ahead), done last, so the outer ring is the one that matters
-      var rank = { behind: 0, "on track": 1, ahead: 2, done: 3 };
-      rows.sort(function (a, b) {
-        return (rank[a.pr.status] || 0) - (rank[b.pr.status] || 0);
-      });
-      body.appendChild(ringsCluster(rows));
-      var legend = el("ul", "goals__legend");
-      rows.slice(0, 3).forEach(function (x, i) {
-        var li = el("li", "goals__item");
-        var dot = el("span", "goals__dot");
-        dot.style.setProperty("--dot", RING_COLORS[i]);
-        li.appendChild(dot);
-        li.appendChild(el("span", "goals__name", x.goal.title));
-        li.appendChild(el("span", "goals__pct", Math.round(x.pr.percent) + "%"));
-        legend.appendChild(li);
-      });
-      if (rows.length > 3) legend.appendChild(el("li", "goals__more muted", "+" + (rows.length - 3) + " more"));
-      body.appendChild(legend);
-    }
-    // One line per goal: name (a link to the playlist for playlist goals), progress bar, % and pace.
-    function progressList() {
-      var rows = goalRows(),
-        rank = { behind: 0, "on track": 1, ahead: 2, done: 3 };
-      rows.sort(function (a, b) {
-        return (rank[a.pr.status] || 0) - (rank[b.pr.status] || 0);
-      });
-      var wrapList = el("section", "gprog-wrap");
-      wrapList.appendChild(
-        el("h3", "gprog__h", "Progress · " + rows.length + (rows.length === 1 ? " goal" : " goals"))
-      );
-      var ul = el("ul", "gprog");
-      rows.forEach(function (x) {
-        var pct = Math.round(Math.max(0, Math.min(100, x.pr.percent || 0)));
-        var li = el("li", "gprog__item is-" + String(x.pr.status || "").replace(/\s+/g, "-"));
-        var top = el("div", "gprog__top");
-        var pl = x.goal.playlistId && AQ.store.get(x.goal.playlistId);
-        var name;
-        if (pl) {
-          name = el("a", "gprog__name", x.goal.title);
-          name.href = "#/playlist/" + pl.id;
-          name.title = "Open " + pl.name;
-        } else name = el("span", "gprog__name", x.goal.title);
-        top.appendChild(name);
-        top.appendChild(el("span", "gprog__pct", pct + "%"));
-        li.appendChild(top);
-        var bar = el("div", "gprog__bar"),
-          fill = el("span", "gprog__fill");
-        fill.style.width = pct + "%";
-        bar.appendChild(fill);
-        li.appendChild(bar);
-        var meta = el("p", "gprog__meta");
-        meta.appendChild(el("span", "gprog__status", x.pr.status || ""));
-        meta.appendChild(document.createTextNode(x.pr.pace || x.pr.detail || ""));
-        li.appendChild(meta);
-        ul.appendChild(li);
-      });
-      wrapList.appendChild(ul);
-      return wrapList;
-    }
-    function renderFull(container) {
-      var box = el("div", "dfull dfull--goals");
-      container.appendChild(box);
-      // the quick overview first, the goals manager (add / edit / delete) below it
-      var overview = el("div", "gprog-slot");
-      box.appendChild(overview);
-      function drawOverview() {
-        overview.textContent = "";
-        if (goalRows().length) overview.appendChild(progressList());
-      }
-      drawOverview();
-      // keep the overview in step when a goal is added, edited or deleted in the manager below
-      var unsub = safe(function () {
-        return AQ.goals && AQ.goals.subscribe ? AQ.goals.subscribe(drawOverview) : null;
-      }, null);
-      var view = null;
-      if (AQ.goalsView && typeof AQ.goalsView.mount === "function")
-        view = safe(function () {
-          return AQ.goalsView.mount(box);
-        }, null);
-      if (!view) box.appendChild(emptyNote("Goals are not available in this build."));
-      return {
-        destroy: function () {
-          if (typeof unsub === "function") safe(unsub);
-          if (view && view.destroy)
-            safe(function () {
-              view.destroy();
-            });
-          box.remove();
-        }
-      };
-    }
-    return { id: "goals", node: wrap, title: "Goals", refresh: refresh, renderFull: renderFull };
-  }
-
-  // --- 5e. Time studied: edge-to-edge 14-day area sparkline + week total -------------------------------
-  // Full: stacked bars with a 7 / 30 / 90 control, averages, best day, click a bar -> that day's sessions.
-  function barData(days) {
-    var rows = minutesByDay(days);
-    var labels = rows.map(function (r) {
-      var d = parseDay(r.date);
-      return days <= 7 ? weekday(d) : shortDate(d);
-    });
-    var watch = rows.map(function (r) {
-      return Math.round((r.byKind && r.byKind.watch) || 0);
-    });
-    var notes = rows.map(function (r) {
-      return Math.round((r.byKind && r.byKind.notes) || 0);
-    });
-    // anything that is neither watching nor notes (e.g. "review") goes into a third bar segment
-    var other = rows.map(function (r, i) {
-      return Math.max(0, Math.round(r.minutes || 0) - watch[i] - notes[i]);
-    });
-    var series = [
-      { label: "Watching", data: watch, color: ACCENT.time },
-      { label: "Notes", data: notes, color: ACCENT.streak }
-    ];
-    if (
-      other.some(function (v) {
-        return v > 0;
-      })
-    )
-      series.push({ label: "Other", data: other, color: ACCENT.goals });
-    return { labels: labels, series: series, rows: rows };
-  }
-  function buildTimeStudied(onPickDay) {
-    var wrap = card("time", "Time flow", "This week");
-    var figure = el("div", "time__figure");
-    var num = el("p", "time__num", "0");
-    figure.appendChild(num);
-    var sub = el("p", "time__sub muted", "last 14 days");
-    figure.appendChild(sub);
-    wrap.appendChild(figure);
-    var box = el("div", "dash__chart dash__chart--spark dash__bleed");
-    var canvas = el("canvas");
-    box.appendChild(canvas);
-    wrap.appendChild(box);
-    var axis = el("div", "time__axis muted");
-    wrap.appendChild(axis);
-    // three HUD chips under the line: forecast for the week, momentum, best day of the 14
-    var chips = el("dl", "hudchips");
-    wrap.appendChild(chips);
-    function chip(label) {
-      var d = el("div", "hudchip");
-      d.appendChild(el("dt", null, label));
-      var v = el("dd");
-      d.appendChild(v);
-      chips.appendChild(d);
-      return v;
-    }
-    var fc = chip("FORECAST"),
-      mo = chip("MOMENTUM"),
-      bd = chip("PEAK DAY");
-
-    var spark = null;
-    function refresh(tot) {
-      countUp(num, tot.week, function (n) {
-        return fmtMin(n);
-      });
-      var rows = minutesByDay(14),
-        data = rows.map(function (r) {
-          return r.minutes;
-        });
-      var best = 0;
-      rows.forEach(function (r, i) {
-        if (r.minutes > rows[best].minutes) best = i;
-      });
-      sub.textContent = "this week · 14-day trace";
-      var m = metrics();
-      fc.textContent = m ? fmtShort(m.projected) : "—";
-      mo.textContent = m ? (m.momentum > 0 ? "▲ +" : m.momentum < 0 ? "▼ " : "") + m.momentum + "%" : "—";
-      mo.className = m && m.momentum > 0 ? "is-up" : m && m.momentum < 0 ? "is-down" : "";
-      bd.textContent = rows[best] && rows[best].minutes ? shortDate(parseDay(rows[best].date)) : "—";
-      axis.textContent = "";
-      axis.appendChild(el("span", null, shortDate(parseDay(rows[0].date))));
-      axis.appendChild(el("span", null, "today"));
-      if (!spark && AQ.charts) spark = AQ.charts.area(canvas, { data: data, color: ACCENT.time, compact: true });
-      else if (spark) spark.update({ data: data });
-    }
-    function renderFull(container) {
-      var box = el("div", "dfull dfull--time");
-      var range = RANGES[0],
-        buttons = {};
-      var seg = el("div", "seg");
-      seg.setAttribute("role", "group");
-      seg.setAttribute("aria-label", "Range");
-      RANGES.forEach(function (n) {
-        var b = el("button", "seg__btn", n + "d");
-        b.type = "button";
-        b.addEventListener("click", function () {
-          if (n !== range) {
-            range = n;
-            draw();
-          }
-        });
-        seg.appendChild(b);
-        buttons[n] = b;
-      });
-      var top = el("div", "dfull__bar");
-      var h = el("h3", "dfull__h", "Last 7 days");
-      top.appendChild(h);
-      top.appendChild(seg);
-      box.appendChild(top);
-      var stats = el("div", "dfull__stats dfull__stats--row");
-      box.appendChild(stats);
-      var chartBox = el("div", "dash__chart dash__chart--bars");
-      var canvas = el("canvas");
-      chartBox.appendChild(canvas);
-      box.appendChild(chartBox);
-      box.appendChild(el("p", "dash__hint muted", "Click a bar to see that day's sessions."));
-      var dayTitle = el("h3", "dfull__h dfull__h--day");
-      dayTitle.hidden = true;
-      box.appendChild(dayTitle);
-      var dayList = el("ul", "sessions sessions--full");
-      box.appendChild(dayList);
-      container.appendChild(box);
-
-      var chart = null,
-        data = null;
-      function showDay(k) {
-        dayList.textContent = "";
-        dayTitle.hidden = false;
-        dayTitle.textContent = "Sessions on " + shortDate(parseDay(k));
-        var rows = sessionsOn(k);
-        if (!rows.length) dayList.appendChild(emptyNote("No sessions that day."));
-        rows.forEach(function (s) {
-          dayList.appendChild(sessionRow(s));
-        });
-        onPickDay(k);
-      }
-      function draw() {
-        RANGES.forEach(function (n) {
-          buttons[n].setAttribute("aria-pressed", String(n === range));
-          buttons[n].classList.toggle("is-on", n === range);
-        });
-        data = barData(range);
-        h.textContent = "Last " + range + " days";
-        var sum = 0,
-          best = 0,
-          active = 0;
-        data.rows.forEach(function (r, i) {
-          sum += r.minutes || 0;
-          if (r.minutes > 0) active++;
-          if (r.minutes > (data.rows[best].minutes || 0)) best = i;
-        });
-        stats.textContent = "";
-        stats.appendChild(stat(fmtMin(sum), "total", ACCENT.time));
-        stats.appendChild(stat(fmtMin(sum / range), "per day", ACCENT.time));
-        stats.appendChild(stat(active + " / " + range, "active days", ACCENT.goals));
-        stats.appendChild(
-          stat(
-            data.rows[best] && data.rows[best].minutes ? shortDate(parseDay(data.rows[best].date)) : "—",
-            "best day" + (data.rows[best] && data.rows[best].minutes ? " · " + fmtMin(data.rows[best].minutes) : ""),
-            ACCENT.streak
-          )
-        );
-        if (!chart && AQ.charts) {
-          chart = AQ.charts.bar(canvas, {
-            labels: data.labels,
-            series: data.series,
-            stacked: true,
-            maxTicks: range <= 7 ? 7 : 8,
-            onClick: function (i) {
-              if (data.rows[i]) showDay(data.rows[i].date);
-            }
-          });
-        } else if (chart) chart.update({ labels: data.labels, series: data.series });
-        if (chart && chart.chart) chart.chart.options.scales.x.ticks.maxTicksLimit = range <= 7 ? 7 : 8;
-      }
-      draw();
-      return {
-        destroy: function () {
-          if (chart) chart.destroy();
-          box.remove();
-        }
-      };
-    }
-    return {
-      id: "time",
-      node: wrap,
-      title: "Time studied",
-      refresh: refresh,
-      renderFull: renderFull,
-      destroy: function () {
-        if (spark) spark.destroy();
-      }
-    };
-  }
-
-  // --- 5f. Best time of day: a 24-hour clock arc + the top 3 hours as glowing pills -------------------
-  // Full: the insight sentence, the 7 x 24 heatmap and the best weekday.
-  function arcPath(cx, cy, r, a0, a1) {
-    // a0/a1 in degrees, 0 = top, clockwise
-    function pt(a) {
-      var rad = ((a - 90) * Math.PI) / 180;
-      return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
-    }
-    var p0 = pt(a0),
-      p1 = pt(a1);
-    return (
-      "M" +
-      p0[0].toFixed(2) +
-      " " +
-      p0[1].toFixed(2) +
-      " A" +
-      r +
-      " " +
-      r +
-      " 0 " +
-      (a1 - a0 > 180 ? 1 : 0) +
-      " 1 " +
-      p1[0].toFixed(2) +
-      " " +
-      p1[1].toFixed(2)
-    );
-  }
-  function clockArc(hours) {
-    var size = 150,
-      cx = size / 2,
-      r = 62,
-      max = 0;
-    hours.forEach(function (v) {
-      if (v > max) max = v;
-    });
-    var s = svg("svg", {
-      viewBox: "0 0 " + size + " " + size,
-      class: "clock",
-      "aria-hidden": "true",
-      focusable: "false"
-    });
-    for (var h = 0; h < 24; h++) {
-      var a0 = h * 15 + 1.5,
-        a1 = (h + 1) * 15 - 1.5;
-      var level = max ? hours[h] / max : 0;
-      var seg = svg("path", { d: arcPath(cx, cx, r, a0, a1), class: "clock__seg" });
-      seg.style.setProperty("--lvl", level.toFixed(3));
-      seg.style.setProperty("--i", String(h));
-      s.appendChild(seg);
-    }
-    // the four quarter marks: 12 am (top), 6 am, 12 pm, 6 pm
-    [
-      ["12a", 0],
-      ["6a", 90],
-      ["12p", 180],
-      ["6p", 270]
-    ].forEach(function (m) {
-      var rad = ((m[1] - 90) * Math.PI) / 180,
-        rr = r - 14;
-      var t = svg("text", {
-        x: (cx + rr * Math.cos(rad)).toFixed(1),
-        y: (cx + rr * Math.sin(rad) + 3).toFixed(1),
-        class: "clock__mark",
-        "text-anchor": "middle"
-      });
-      t.textContent = m[0];
-      s.appendChild(t);
-    });
-    return s;
-  }
-  function topHours(hours, n) {
-    return hours
-      .map(function (v, h) {
-        return { h: h, v: v };
-      })
-      .filter(function (x) {
-        return x.v > 0;
-      })
-      .sort(function (a, b) {
-        return b.v - a.v;
-      })
-      .slice(0, n);
-  }
-  function buildBestTime() {
-    var wrap = card("best", "Chrono", "When you learn");
-    var body = el("div", "best");
-    wrap.appendChild(body);
-    function refresh() {
-      body.textContent = "";
-      var hours = minutesByHour(),
-        top = topHours(hours, 3);
-      // the 24-hour radial clock (hud-gauges.js); the older opacity arc when the widgets are missing
-      var face = el("div", "best__face");
-      var G = gauges();
-      face.appendChild(G ? G.clock24(hours, 150).node : clockArc(hours));
-      body.appendChild(face);
-      var side = el("div", "best__side");
-      var peak = el("div", "best__peak");
-      peak.appendChild(el("p", "best__cap", top.length ? "PEAK HOUR" : "NO DATA YET"));
-      peak.appendChild(el("p", "best__hour", top.length ? hourLabel(top[0].h) : "—"));
-      var m = metrics();
-      if (m && m.bestWeekday) peak.appendChild(el("p", "best__day", "BEST DAY · " + m.bestWeekday.toUpperCase()));
-      side.appendChild(peak);
-      if (!top.length) side.appendChild(el("p", "best__lead", "Study a little and your best hours will show up here."));
-      top = top.slice(1); // the peak is shown above; the pills list the runners-up
-      var pills = el("ul", "pills");
-      top.forEach(function (x, i) {
-        var li = el("li", "pill");
-        li.appendChild(el("span", "pill__h", hourLabel(x.h)));
-        li.appendChild(el("span", "pill__v", fmtMin(x.v)));
-        pills.appendChild(li);
-      });
-      side.appendChild(pills);
-      body.appendChild(side);
-    }
-    function renderFull(container) {
-      var box = el("div", "dfull dfull--best");
-      var hours = minutesByHour(),
-        top = topHours(hours, 3),
-        m = weekdayHeat();
-      var dayTotals = m.map(function (row) {
-        var s = 0;
-        row.forEach(function (v) {
-          s += v;
-        });
-        return s;
-      });
-      var bestDay = 0;
-      dayTotals.forEach(function (v, i) {
-        if (v > dayTotals[bestDay]) bestDay = i;
-      });
-      var DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-      var line = el("p", "dash__insight");
-      line.textContent = top.length
-        ? "You learn best around " +
-          hourLabel(top[0].h) +
-          (dayTotals[bestDay] ? ", and " + DAYS[bestDay] + " is your strongest day." : ".")
-        : "Study a little and your best hours will show up here.";
-      box.appendChild(line);
-      var stats = el("div", "dfull__stats dfull__stats--row");
-      top.forEach(function (x, i) {
-        stats.appendChild(stat(hourLabel(x.h), ["peak hour", "second", "third"][i] + " · " + fmtMin(x.v), ACCENT.best));
-      });
-      if (dayTotals[bestDay])
-        stats.appendChild(stat(DAYS[bestDay].slice(0, 3), "best weekday · " + fmtMin(dayTotals[bestDay]), ACCENT.best));
-      box.appendChild(stats);
-      box.appendChild(el("h3", "dfull__h", "Every hour of every weekday"));
-      var heatBox = el("div", "dash__heat");
-      box.appendChild(heatBox);
-      var legend = el("p", "dash__hint muted", "Brighter cells = more minutes. Hover a cell for the exact time.");
-      box.appendChild(legend);
-      container.appendChild(box);
-      var heat = AQ.charts ? AQ.charts.heatmap(heatBox, m) : null;
-      return {
-        destroy: function () {
-          if (heat) heat.destroy();
-          box.remove();
-        }
-      };
-    }
-    return { id: "best", node: wrap, title: "Best time of day", refresh: refresh, renderFull: renderFull };
-  }
-
-  // --- 5g. Playlists: top 3 progress bars ----------------------------------------------------------
-  // Full: every playlist with its bar and a 14-day sparkline of minutes spent on it.
-  function courseItem(r, withSpark) {
-    var li = el("li", "course");
-    var a = el("a", "course__link");
-    a.href = "#/playlist/" + r.id;
-    var top = el("div", "course__top");
-    top.appendChild(el("span", "course__name", r.name));
-    top.appendChild(el("span", "course__pct", r.pct + "%"));
-    a.appendChild(top);
-    var bar = el("span", "course__bar");
-    var fill = el("span", "course__fill");
-    fill.style.width = r.pct + "%";
-    bar.appendChild(fill);
-    a.appendChild(bar);
-    a.appendChild(
-      el("span", "course__meta muted", r.done + " of " + r.total + " finished" + (r.timeText ? " · " + r.timeText : ""))
-    );
-    li.appendChild(a);
-    if (withSpark) {
-      var box = el("div", "course__spark");
-      var c = el("canvas");
-      box.appendChild(c);
-      li.appendChild(box);
-      li.spark = AQ.charts
-        ? AQ.charts.area(c, {
-            data: minutesByDayForPlaylist(r.id, 14),
-            color: ACCENT.playlists,
-            compact: true,
-            drawIn: false
-          })
-        : null;
-    }
-    return li;
-  }
-  function buildCourses() {
-    var wrap = card("playlists", "Courses", "Course completion");
-    // summary chips: completion across every playlist, lectures finished, estimated finish date
-    var chips = el("dl", "hudchips");
-    wrap.appendChild(chips);
-    function chip(label) {
-      var d = el("div", "hudchip");
-      d.appendChild(el("dt", null, label));
-      var v = el("dd");
-      d.appendChild(v);
-      chips.appendChild(d);
-      return v;
-    }
-    var comp = chip("COMPLETE"),
-      lec = chip("LECTURES"),
-      eta = chip("ETA");
-    var list = el("ul", "courses");
-    wrap.appendChild(list);
-    var more = el("p", "dash__hint muted");
-    wrap.appendChild(more);
-    function refresh() {
-      var m = metrics();
-      comp.textContent = m ? m.completion + "%" : "—";
-      lec.textContent = m ? m.lecturesWatched + "/" + m.lecturesTotal : "—";
-      eta.textContent = m && m.finish ? m.finish.label : "—";
-      if (m && m.finish) eta.parentNode.title = m.finish.name + ": " + m.finish.text;
-      list.textContent = "";
-      var rows = courseRows();
-      if (!rows.length) {
-        list.appendChild(emptyNote("No playlists yet. Create one from the Playlists tab."));
-        more.textContent = "";
-        return;
-      }
-      rows.slice(0, 3).forEach(function (r) {
-        list.appendChild(courseItem(r, false));
-      });
-      more.textContent = rows.length > 3 ? "+" + (rows.length - 3) + " more playlists" : "";
-    }
-    function renderFull(container) {
-      var box = el("div", "dfull dfull--playlists");
-      var rows = courseRows(),
-        ul = el("ul", "courses courses--full"),
-        items = [];
-      if (!rows.length) ul.appendChild(emptyNote("No playlists yet. Create one from the Playlists tab."));
-      rows.forEach(function (r) {
-        var li = courseItem(r, true);
-        items.push(li);
-        ul.appendChild(li);
-      });
-      box.appendChild(el("p", "dash__hint muted", "Each line is the last 14 days of study time on that playlist."));
-      box.appendChild(ul);
-      container.appendChild(box);
-      return {
-        destroy: function () {
-          items.forEach(function (li) {
-            if (li.spark) li.spark.destroy();
-          });
-          box.remove();
-        }
-      };
-    }
-    return { id: "playlists", node: wrap, title: "Playlists", refresh: refresh, renderFull: renderFull };
-  }
-
-  // --- 5h. Continue learning: thumbnail with play overlay + progress strip -----------------------------
-  // Full: the last 5 watched videos with resume buttons.
-  function thumbOf(v, w) {
-    var thumb = el("div", "cont__thumb");
-    var img = el("img");
-    img.src = "https://i.ytimg.com/vi/" + v.id + "/mqdefault.jpg";
-    img.alt = "";
-    img.loading = "lazy";
-    img.addEventListener("error", function () {
-      img.style.visibility = "hidden";
-    });
-    thumb.appendChild(img);
-    var play = el("span", "cont__play");
-    play.appendChild(AQ.util.icon("play"));
-    thumb.appendChild(play);
-    var prog = el("span", "cont__prog");
-    var fill = el("span", "cont__prog-fill");
-    fill.style.width = w.pct + "%";
-    prog.appendChild(fill);
-    thumb.appendChild(prog);
-    return thumb;
-  }
-  function resumeLink(item, cls) {
-    var w = item.info,
-      btn = el("a", cls || "btn btn--white btn--sm cont__btn");
-    btn.appendChild(AQ.util.icon("play"));
-    btn.appendChild(el("span", null, w.state === "done" ? "Open playlist" : "Resume · " + AQ.store.clock(w.pos)));
-    btn.href = "#/playlist/" + item.playlist.id;
-    return btn;
-  }
+  // --- 4b. continue learning: the last lecture in progress ---------------------------------------------------
   function buildContinue() {
-    var wrap = card("continue", "Resume", null);
-    var body = el("div", "cont");
-    wrap.appendChild(body);
-    function refresh() {
-      body.textContent = "";
-      var last = lastWatched();
-      if (!last) {
-        body.appendChild(emptyNote("Nothing in progress. Pick a lecture to start."));
-        var go = el("a", "btn btn--ghost btn--sm", "Browse playlists");
-        go.href = AQ.routes.PLAYLISTS;
-        body.appendChild(go);
-        return;
-      }
-      var v = last.video,
-        w = last.info;
-      var link = el("a", "cont__cover");
-      link.href = "#/playlist/" + last.playlist.id;
-      link.setAttribute("aria-label", "Resume " + v.title);
-      link.appendChild(thumbOf(v, w));
-      body.appendChild(link);
-      body.appendChild(el("h3", "cont__title", v.title));
-      body.appendChild(
-        el(
-          "p",
-          "cont__meta muted",
-          last.playlist.name + (w.state === "done" ? " · finished" : " · " + w.pct + "% watched")
-        )
-      );
-      body.appendChild(resumeLink(last));
-    }
-    function renderFull(container) {
-      var box = el("div", "dfull dfull--continue");
-      var items = watchedList(5, false),
-        ul = el("ul", "watched");
-      if (!items.length) ul.appendChild(emptyNote("Nothing watched yet. Pick a lecture to start."));
-      items.forEach(function (it) {
-        var li = el("li", "watched__item");
-        li.appendChild(thumbOf(it.video, it.info));
-        var txt = el("div", "watched__text");
-        txt.appendChild(el("h3", "watched__title", it.video.title));
-        txt.appendChild(
+    var p = panel({ id: "continue", hue: "orange", span: 7, eyebrow: "Continue learning", title: "" });
+    p.node.classList.add("dash-lead");
+    function render(snap) {
+      var b = p.body;
+      b.textContent = "";
+      var item = snap.progress[0];
+      if (!item) {
+        p.title.textContent = snap.playlists.length ? "Pick a lecture to start" : "Start your first course";
+        b.appendChild(
           el(
             "p",
-            "watched__meta muted",
-            it.playlist.name +
-              (it.video.channel ? " · " + it.video.channel : "") +
-              " · " +
-              (it.info.state === "done" ? "finished" : it.info.pct + "% watched")
+            "n-plain",
+            snap.playlists.length
+              ? "Open a playlist and press play. Your place is saved, so you can pick up right here next time."
+              : "Add a YouTube playlist, then press play. Your place is saved, so you can pick up right here next time."
           )
         );
-        txt.appendChild(resumeLink(it, "btn btn--ghost btn--sm"));
-        li.appendChild(txt);
-        ul.appendChild(li);
+        var go = nlink(snap.playlists.length ? "Open playlists" : "Add a playlist", AQ.routes.PLAYLISTS, "solid");
+        go.classList.add("dash-lead__cta");
+        b.appendChild(go);
+        return;
+      }
+      var v = item.video,
+        w = item.info;
+      p.title.textContent = v.title;
+      var grid = el("div", "dash-lead__grid");
+      var plate = el("figure", "dash-plate");
+      var img = el("img");
+      img.src = "https://i.ytimg.com/vi/" + v.id + "/mqdefault.jpg";
+      img.alt = "";
+      img.loading = "lazy";
+      img.width = 320;
+      img.height = 180;
+      img.addEventListener("error", function () {
+        img.style.visibility = "hidden";
       });
-      box.appendChild(el("p", "dash__hint muted", "Your last five lectures, newest first."));
-      box.appendChild(ul);
-      container.appendChild(box);
-      return {
-        destroy: function () {
-          box.remove();
-        }
-      };
+      plate.appendChild(img);
+      grid.appendChild(plate);
+
+      var text = el("div", "dash-lead__text");
+      var from = el("p", "dash-lead__from", "From ");
+      from.appendChild(link(item.playlist.name, AQ.routes.playlist(item.playlist.id)));
+      text.appendChild(from);
+      var prog = el("div", "dash-lead__progress");
+      var line = el("p", "dash-lead__time");
+      line.appendChild(el("span", "n-num", clock(w.pos) + (w.dur ? " of " + clock(w.dur) : "")));
+      line.appendChild(el("span", null, w.state === "done" ? "Finished" : w.pct + "% watched"));
+      prog.appendChild(line);
+      prog.appendChild(meter(w.state === "done" ? 1 : w.pct, w.state === "done" ? 1 : 100, "Lecture progress"));
+      text.appendChild(prog);
+
+      var actions = el("div", "dash-actions");
+      var resume = nbtn(w.state === "done" ? "Watch again" : "Resume at " + clock(w.pos), "solid", function () {
+        AQ.player.open({
+          queue: item.playlist.videos.slice(),
+          index: item.index,
+          opener: resume,
+          restore: function () {
+            return document.querySelector("#dash-continue .n-btn--solid");
+          }
+        });
+      });
+      if (w.state === "done") resume.setAttribute("aria-label", "Watch " + v.title + " again");
+      else resume.setAttribute("aria-label", "Resume " + v.title + " at " + clock(w.pos));
+      actions.appendChild(resume);
+      actions.appendChild(nlink("Open playlist", AQ.routes.playlist(item.playlist.id), "line"));
+      text.appendChild(actions);
+      grid.appendChild(text);
+      b.appendChild(grid);
     }
-    return { id: "continue", node: wrap, title: "Continue learning", refresh: refresh, renderFull: renderFull };
+    return { node: p.node, render: render };
   }
 
-  // --- 5i. Where your time goes: donut with the total in the centre --------------------------------------
-  // Full: the donut plus a per-playlist table (minutes, share).
-  function buildSplit() {
-    var wrap = card("split", "Allocation", "By playlist");
-    var box = el("div", "dash__chart dash__chart--donut");
-    var canvas = el("canvas");
-    box.appendChild(canvas);
-    wrap.appendChild(box);
-    var legend = el("ul", "split__legend");
-    wrap.appendChild(legend);
-    var empty = emptyNote("Watch something and the split shows up here.");
-    empty.hidden = true;
-    wrap.appendChild(empty);
-    var chart = null;
-    // short centre text so it fits inside the ring ("20 h", "45 min")
-    function centre(d) {
-      return { value: d.total >= 60 ? Math.round(d.total / 60) + " h" : d.total + " min", label: "last 30 days" };
-    }
-    function refresh() {
-      var d = timeByPlaylist(),
-        none = !d.values.length;
-      empty.hidden = !none;
-      box.hidden = none;
-      legend.hidden = none;
-      legend.textContent = "";
-      d.labels.slice(0, 3).forEach(function (name, i) {
-        var li = el("li", "split__item");
-        var dot = el("span", "split__dot");
-        dot.style.setProperty("--dot", AQ.charts ? AQ.charts.PALETTE[i] : "#fff");
-        li.appendChild(dot);
-        li.appendChild(el("span", "split__name", name));
-        li.appendChild(el("span", "split__pct", d.total ? Math.round((100 * d.values[i]) / d.total) + "%" : ""));
-        legend.appendChild(li);
-      });
-      if (none) return;
-      if (!chart && AQ.charts)
-        chart = AQ.charts.donut(canvas, { labels: d.labels, values: d.values, legend: "none", center: centre(d) });
-      else if (chart) chart.update({ labels: d.labels, values: d.values, center: centre(d) });
-    }
-    function renderFull(container) {
-      var box = el("div", "dfull dfull--split");
-      var d = timeByPlaylist();
-      var fig = el("div", "dash__chart dash__chart--donut-lg");
-      var c = el("canvas");
-      fig.appendChild(c);
-      box.appendChild(fig);
-      var table = el("table", "dtable");
-      var thead = el("thead");
-      var tr = el("tr");
-      ["Playlist", "Time", "Share"].forEach(function (t) {
-        tr.appendChild(el("th", null, t));
-      });
-      thead.appendChild(tr);
-      table.appendChild(thead);
-      var tbody = el("tbody");
-      d.labels.forEach(function (name, i) {
-        var row = el("tr");
-        var cell = el("td", "dtable__name");
-        var dot = el("span", "split__dot");
-        dot.style.setProperty("--dot", AQ.charts ? AQ.charts.PALETTE[i] : "#fff");
-        cell.appendChild(dot);
-        if (d.ids[i]) {
-          var a = el("a", null, name);
-          a.href = "#/playlist/" + d.ids[i];
-          cell.appendChild(a);
-        } else cell.appendChild(el("span", null, name));
-        row.appendChild(cell);
-        row.appendChild(el("td", "dtable__num", fmtMin(d.values[i])));
-        row.appendChild(el("td", "dtable__num", (d.total ? Math.round((100 * d.values[i]) / d.total) : 0) + "%"));
-        tbody.appendChild(row);
-      });
-      table.appendChild(tbody);
-      if (!d.values.length) box.appendChild(emptyNote("Watch something and the split shows up here."));
-      else box.appendChild(table);
-      container.appendChild(box);
-      var big =
-        d.values.length && AQ.charts
-          ? AQ.charts.donut(c, { labels: d.labels, values: d.values, legend: "none", center: centre(d), cutout: "70%" })
-          : null;
-      return {
-        destroy: function () {
-          if (big) big.destroy();
-          box.remove();
+  // --- 4c. weekly goal: ring, status, forecast, and the goals editor ------------------------------------------
+  function buildWeekly() {
+    var p = panel({
+      id: "weekly",
+      hue: "green",
+      span: 5,
+      eyebrow: "Weekly goal",
+      title: "Are you on track this week?",
+      help: "Your study minutes from Monday to Sunday against your weekly goal. Set the goal below."
+    });
+    var main = el("div");
+    p.body.appendChild(main);
+
+    // The goals editor (goals.js) is mounted once and keeps itself up to date.
+    var editor = el("div", "dash-goals");
+    var goalsView = null;
+    var editorOpen = false;
+    var toggleBtn = disclosure("Set or edit your goals", "Hide goals", editor, false, function (open) {
+      editorOpen = open;
+      if (open && !goalsView && AQ.goalsView)
+        goalsView = safe(function () {
+          return AQ.goalsView.mount(editor);
+        }, null);
+      if (open) {
+        var add = editor.querySelector(".gl-add");
+        if (add) add.focus();
+      }
+    });
+    p.body.appendChild(toggleBtn);
+    p.body.appendChild(editor);
+
+    function render(snap) {
+      main.textContent = "";
+      var T = snap.targets;
+      if (!T.hasWeekly) {
+        main.appendChild(big(snap.weekMinutes, "min studied this week"));
+        main.appendChild(
+          el(
+            "p",
+            "n-plain",
+            "You have not set a weekly goal yet. Add a minutes goal (per day or per week) and this panel tells you if you are on track."
+          )
+        );
+        if (snap.lastWeekMinutes > 0)
+          main.appendChild(el("p", "n-plain", "Last week you studied " + M.fmtMinutes(snap.lastWeekMinutes) + "."));
+      } else {
+        var goal = T.weekly,
+          w = M.weekly(snap.weekMinutes, goal, snap.now);
+        var bodyGrid = el("div", "dash-core");
+        var fig = el("figure", "dash-core__ring");
+        fig.appendChild(ring(snap.weekMinutes / goal));
+        var cap = el("figcaption", "dash-core__centre");
+        cap.appendChild(el("span", "dash-core__num n-num", String(snap.weekMinutes)));
+        cap.appendChild(el("span", "dash-core__unit", "of " + goal + " min"));
+        fig.appendChild(cap);
+        fig.setAttribute("aria-label", snap.weekMinutes + " of " + goal + " minutes this week");
+        bodyGrid.appendChild(fig);
+
+        var text = el("div", "dash-core__text");
+        var good = w.onTrack;
+        var status = el("p", "dash-status" + (good ? " is-good" : w.started ? " is-warn" : ""));
+        status.appendChild(el("span", "dash-status__mark", good ? "\u2713" : w.started ? "!" : "\u00b7"));
+        status.lastChild.setAttribute("aria-hidden", "true");
+        status.appendChild(
+          el(
+            "span",
+            null,
+            w.reached
+              ? "Goal reached for this week."
+              : !w.started
+                ? "Not started yet. About " + w.perDay + " min a day reaches your goal."
+                : (good ? "On track: " : "Behind: ") + w.toGo + " min to go, about " + w.perDay + " min a day."
+          )
+        );
+        text.appendChild(status);
+        if (w.started && !w.reached) {
+          var f = el("p", "n-plain", "At this rate you will study about ");
+          f.appendChild(el("b", null, M.fmtMinutes(w.forecast)));
+          f.appendChild(document.createTextNode(" this week."));
+          text.appendChild(f);
         }
-      };
+        if (snap.lastWeekMinutes > 0)
+          text.appendChild(el("p", "n-plain", "Last week you studied " + M.fmtMinutes(snap.lastWeekMinutes) + "."));
+        bodyGrid.appendChild(text);
+        main.appendChild(bodyGrid);
+      }
+      var strip = el("dl", "dash-strip");
+      [
+        ["Lectures finished this week", snap.finishedWeek],
+        ["Notes made this week", snap.notesWeek]
+      ].forEach(function (r) {
+        var d = el("div");
+        d.appendChild(el("dt", null, r[0]));
+        d.appendChild(el("dd", "n-num", String(r[1])));
+        strip.appendChild(d);
+      });
+      main.appendChild(strip);
+      if (!editorOpen)
+        toggleBtn.querySelector("span").textContent = T.hasWeekly ? "Edit your goals" : "Set a weekly goal";
     }
     return {
-      id: "split",
-      node: wrap,
-      title: "Where your time goes",
-      refresh: refresh,
-      renderFull: renderFull,
+      node: p.node,
+      render: render,
       destroy: function () {
-        if (chart) chart.destroy();
+        if (goalsView && goalsView.destroy) goalsView.destroy();
       }
     };
   }
 
-  // --- 5j. Recent sessions: the last 4 ------------------------------------------------------------------
-  // Full: every session grouped by day with a kind filter (and the day filter from the bar chart).
-  function sessionTitle(s) {
-    if (s.title) return s.title;
-    var p = s.playlistId && AQ.store.get(s.playlistId);
-    if (p && s.videoId) {
-      var i = AQ.store.indexOfVideo(p, s.videoId);
-      if (i >= 0) return p.videos[i].title;
-    }
-    return s.kind === "notes" ? "Notes" : "Lecture";
+  // --- 4d. daily streak: days in a row, this week, the last 30 days ------------------------------------------
+  var LEGEND = [
+    ["done", "Studied"],
+    ["partial", "Partly"],
+    ["missed", "Missed"],
+    ["today", "Today"]
+  ];
+  function weekRow(cells) {
+    var ol = el("ol", "wk dash-wk");
+    ol.setAttribute("aria-label", "This week");
+    cells.forEach(function (c) {
+      var li = el("li", "wk__day wk__day--" + c.state + (c.isToday ? " is-today" : ""));
+      li.setAttribute("aria-label", M.cellLabel(c));
+      li.title = c.state === "future" ? c.long : c.long + ": " + c.minutes + " min";
+      var cell = el("span", "wk__cell");
+      cell.setAttribute("aria-hidden", "true");
+      var lab = el("span", "wk__label", c.label.charAt(0));
+      lab.setAttribute("aria-hidden", "true");
+      li.appendChild(cell);
+      li.appendChild(lab);
+      ol.appendChild(li);
+    });
+    var legend = el("ul", "wk-legend");
+    legend.setAttribute("aria-hidden", "true");
+    LEGEND.forEach(function (l) {
+      var li = el("li", "wk__day--" + l[0] + (l[0] === "today" ? " is-today" : ""));
+      li.appendChild(el("span", "wk__cell"));
+      li.appendChild(document.createTextNode(l[1]));
+      legend.appendChild(li);
+    });
+    var frag = document.createDocumentFragment();
+    frag.appendChild(ol);
+    frag.appendChild(legend);
+    return frag;
   }
-  function sessionRow(s, withDate) {
-    var li = el("li", "session");
-    li.appendChild(kindGlyph(s.kind));
-    var txt = el("div", "session__text");
-    var name = el("span", "session__title", sessionTitle(s));
-    if (s.playlistId && AQ.store.get(s.playlistId)) {
-      var a = el("a", "session__title", sessionTitle(s));
-      a.href = "#/playlist/" + s.playlistId;
-      name = a;
+  function calendarView(cal, target) {
+    var box = el("div", "dash-cal");
+    var headRow = el("div", "dash-cal__head");
+    headRow.setAttribute("aria-hidden", "true");
+    ["M", "T", "W", "T", "F", "S", "S"].forEach(function (l) {
+      headRow.appendChild(el("span", null, l));
+    });
+    box.appendChild(headRow);
+    var grid = el("ol", "dash-cal__grid");
+    grid.setAttribute("aria-label", "Minutes studied per day, last 30 days");
+    for (var i = 0; i < cal.lead; i++) {
+      var padLi = el("li", "dash-cal__pad");
+      padLi.setAttribute("aria-hidden", "true");
+      grid.appendChild(padLi);
     }
-    txt.appendChild(name);
-    var when = new Date(s.start);
-    txt.appendChild(
-      el(
-        "span",
-        "session__meta muted",
-        (isNaN(when) ? "" : (withDate === false ? "" : shortDate(when) + ", ") + clockTime(when) + " · ") +
-          fmtMin(s.minutes)
-      )
+    cal.days.forEach(function (d) {
+      var li = el("li", "dash-cal__day l" + d.level + (d.isToday ? " is-today" : ""));
+      li.setAttribute(
+        "aria-label",
+        d.weekday + " " + d.day + (d.isToday ? " (today)" : "") + ": " + plural(d.minutes, "minute")
+      );
+      li.title = d.weekday + " " + d.day + ": " + d.minutes + " min";
+      var n = el("span", null, String(d.day));
+      n.setAttribute("aria-hidden", "true");
+      li.appendChild(n);
+      grid.appendChild(li);
+    });
+    box.appendChild(grid);
+    var half = Math.round(target / 2);
+    var levels = [
+      "No study",
+      "Under " + half + " min",
+      half + " to " + (target - 1) + " min",
+      target + " to " + (target * 2 - 1) + " min",
+      M.fmtMinutes(target * 2) + " or more"
+    ];
+    var legend = el("ul", "dash-cal__legend");
+    levels.forEach(function (label, i) {
+      var li = el("li");
+      var sw = el("i", "l" + i);
+      sw.setAttribute("aria-hidden", "true");
+      li.appendChild(sw);
+      li.appendChild(document.createTextNode(label));
+      legend.appendChild(li);
+    });
+    box.appendChild(legend);
+    return box;
+  }
+  function buildStreak() {
+    var p = panel({
+      id: "streak",
+      hue: "red",
+      span: 4,
+      eyebrow: "Daily streak",
+      title: "Did you study each day?",
+      help: "Your streak counts the days in a row on which you watched a lecture or made notes."
+    });
+    var calOpen = false;
+    function render(snap) {
+      var b = p.body;
+      b.textContent = "";
+      var st = snap.streak,
+        target = snap.targets.daily;
+      b.appendChild(
+        big(
+          st.current,
+          (st.current === 1 ? "day" : "days") + " in a row",
+          "Best run: " + plural(st.longest || 0, "day")
+        )
+      );
+      if (!st.current && !snap.todayMinutes)
+        b.appendChild(el("p", "n-plain", "Start your streak today: watch any lecture."));
+      else if (st.state === "at-risk") b.appendChild(el("p", "n-plain", "Study today to keep your streak going."));
+      b.appendChild(el("h3", "n-sub", "This week"));
+      b.appendChild(weekRow(M.weekCells(snap.week, snap.tIdx, target)));
+      b.appendChild(el("p", "dash-note", "A box is full when you study " + target + " minutes that day."));
+
+      var region = el("div", "dash-cal-wrap");
+      region.id = "dash-streak-calendar";
+      var cal = M.calendar(snap.rows30, target);
+      var said = el("p", "n-plain", "You studied on ");
+      said.appendChild(el("b", null, cal.active + " of the last 30 days"));
+      said.appendChild(document.createTextNode("."));
+      region.appendChild(said);
+      region.appendChild(calendarView(cal, target));
+      b.appendChild(
+        disclosure("Show the last 30 days", "Hide the last 30 days", region, calOpen, function (open) {
+          calOpen = open;
+        })
+      );
+      b.appendChild(region);
+    }
+    return { node: p.node, render: render };
+  }
+
+  // --- 4e. today ---------------------------------------------------------------------------------------------
+  function buildToday() {
+    var p = panel({
+      id: "today",
+      hue: "teal",
+      span: 4,
+      eyebrow: "Today",
+      title: "How is today going?",
+      help: "Minutes you studied today against your daily target. Set the target with a minutes goal."
+    });
+    function render(snap) {
+      var b = p.body;
+      b.textContent = "";
+      var target = snap.targets.daily,
+        m = snap.todayMinutes,
+        left = Math.max(0, target - m);
+      b.appendChild(big(m, "of " + target + " min"));
+      b.appendChild(meter(m, target, m + " of " + target + " minutes today"));
+      b.appendChild(
+        el(
+          "p",
+          "n-plain",
+          m === 0
+            ? "No study time yet today. Watch a lecture to start."
+            : left === 0
+              ? "You reached today's target. Well done."
+              : left + " more minutes to reach today's target."
+        )
+      );
+      b.appendChild(
+        rows([
+          ["Study sessions today", String(snap.todaySessions)],
+          ["Longest session (30 days)", M.fmtMinutes(snap.stats30.longest)],
+          ["Deep-work sessions (30 days)", String(snap.stats30.deep), M.DEEP_WORK_MIN + " minutes or longer in one go"]
+        ])
+      );
+    }
+    return { node: p.node, render: render };
+  }
+
+  // --- 4f. badges ----------------------------------------------------------------------------------------------
+  // Line icons on a 24 px grid, one per streak badge.
+  var BADGE_ICONS = {
+    spark: "M12 2c1 5 6 7 6 13a6 6 0 0 1-12 0c0-3 2-5 3-7 .5 2 1.5 3 3 3-1-4 0-6 0-9Z",
+    blaze: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M8 14l2 2 4-4",
+    inferno: "M7 4h10v4a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8M9 17h6",
+    supernova: "M12 3l2.5 5.5 6 .6-4.5 4 1.3 5.9L12 16l-5.3 3 1.3-5.9-4.5-4 6-.6z"
+  };
+  function buildBadges() {
+    var p = panel({
+      id: "badges",
+      hue: "amber",
+      span: 4,
+      eyebrow: "Badges",
+      title: "",
+      help: "Badges reward studying several days in a row. Each one unlocks once your best run reaches its number of days."
+    });
+    function render(snap) {
+      var b = p.body,
+        bd = snap.badges;
+      b.textContent = "";
+      p.title.textContent = bd.earned + " of " + bd.list.length + " badges earned";
+      if (!bd.list.length) {
+        b.appendChild(el("p", "n-plain", "Badges will show up here."));
+        return;
+      }
+      if (bd.next) {
+        var next = el("div", "dash-next n-well");
+        next.appendChild(el("p", "dash-next__label", "Next badge"));
+        next.appendChild(el("p", "dash-next__name", bd.next.name));
+        next.appendChild(meter(bd.next.pct, 100, bd.next.name + " progress"));
+        next.appendChild(el("p", "dash-next__hint", "To unlock: " + bd.next.hint + "."));
+        b.appendChild(next);
+      } else b.appendChild(el("p", "n-plain", "You have earned every badge. Keep the streak going."));
+      var ul = el("ul", "dash-medals");
+      bd.list.forEach(function (x) {
+        var li = el("li", "n-medal" + (x.earned ? " is-earned" : ""));
+        li.setAttribute("data-badge", x.id);
+        li.title = x.criteria || x.name;
+        var ic = el("span", "n-medal__icon");
+        ic.setAttribute("aria-hidden", "true");
+        var s = svg("svg", { viewBox: "0 0 24 24", width: "22", height: "22", focusable: "false" });
+        s.appendChild(svg("path", { d: BADGE_ICONS[x.id] || BADGE_ICONS.supernova }));
+        ic.appendChild(s);
+        li.appendChild(ic);
+        li.appendChild(el("span", "n-medal__name", x.name));
+        li.appendChild(el("span", "n-medal__when", x.earned ? "Earned" : "Locked, " + x.pct + "% done"));
+        ul.appendChild(li);
+      });
+      b.appendChild(ul);
+    }
+    return { node: p.node, render: render };
+  }
+
+  // --- 4g. trend: minutes per day against the week before ----------------------------------------------------------
+  function buildTrend() {
+    var prefs = { long: true, weekends: true };
+    var p = panel({
+      id: "trend",
+      hue: "teal",
+      span: 7,
+      eyebrow: "Trend",
+      title: "Are you studying more or less?",
+      help: "Each bar is one day. Taller bars mean more minutes studied that day. The dashed line is your daily target."
+    });
+    var last = null;
+    p.tools.appendChild(
+      toggle("14 days", prefs.long, function (v) {
+        prefs.long = v;
+        if (last) render(last);
+      })
     );
-    li.appendChild(txt);
-    li.appendChild(el("span", "session__min", fmtMin(s.minutes)));
-    return li;
+    p.tools.appendChild(
+      toggle("Weekends", prefs.weekends, function (v) {
+        prefs.weekends = v;
+        if (last) render(last);
+      })
+    );
+    var SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    function render(snap) {
+      last = snap;
+      var b = p.body;
+      b.textContent = "";
+      var tr = M.trend(snap.rows30.slice(-14));
+      b.appendChild(el("p", "n-plain dash-lead-line", tr.sentence));
+      var n = prefs.long ? 14 : 7;
+      var pts = snap.rows30.slice(-n).map(function (r, i, arr) {
+        var parts = String(r.date).split("-");
+        var d = new Date(+parts[0], parts[1] - 1, +parts[2]);
+        var wd = M.todayIndex(d);
+        return {
+          label: SHORT[wd],
+          long: d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" }),
+          minutes: Math.round(+r.minutes || 0),
+          weekend: wd >= 5,
+          today: i === arr.length - 1
+        };
+      });
+      if (!prefs.weekends)
+        pts = pts.filter(function (x) {
+          return !x.weekend;
+        });
+      var total = pts.reduce(function (a, x) {
+        return a + x.minutes;
+      }, 0);
+      var tot = el("p", "dash-total");
+      tot.appendChild(el("span", "n-num", String(total)));
+      tot.appendChild(
+        document.createTextNode(" min in the last " + n + " days" + (prefs.weekends ? "" : " (weekdays only)"))
+      );
+      b.appendChild(tot);
+
+      var target = snap.targets.daily;
+      var max = Math.max(target * 1.5, 1);
+      pts.forEach(function (x) {
+        if (x.minutes > max) max = x.minutes;
+      });
+      var fig = el("figure", "dash-bars");
+      fig.setAttribute("role", "img");
+      fig.setAttribute(
+        "aria-label",
+        "Minutes per day: " +
+          pts
+            .map(function (x) {
+              return (x.today ? "today" : x.label) + " " + x.minutes;
+            })
+            .join(", ") +
+          "."
+      );
+      var plot = el("div", "dash-bars__plot");
+      plot.setAttribute("aria-hidden", "true");
+      var line = el("span", "dash-bars__line");
+      line.style.bottom = (target / max) * 100 + "%";
+      line.appendChild(el("span", null, target + " min"));
+      plot.appendChild(line);
+      var axis = el("div", "dash-bars__axis");
+      axis.setAttribute("aria-hidden", "true");
+      pts.forEach(function (x, i) {
+        var col = el("span", "dash-bars__col");
+        col.title = x.long + ": " + x.minutes + " min";
+        var bar = el("span", "dash-bars__bar" + (x.today ? " is-today" : ""));
+        bar.style.height = (x.minutes / max) * 100 + "%";
+        bar.style.setProperty("--i", String(i));
+        col.appendChild(bar);
+        plot.appendChild(col);
+        axis.appendChild(
+          el("span", x.today ? "is-today" : null, x.today ? "Today" : pts.length > 10 ? x.label.slice(0, 2) : x.label)
+        );
+      });
+      fig.appendChild(plot);
+      fig.appendChild(axis);
+      b.appendChild(fig);
+    }
+    return { node: p.node, render: render };
   }
-  // --- 5j. Sticky board: the newest notes on top, the whole board + editor when expanded ---------------
-  // The notes themselves live in sticky-board.js (AQ.sticky data, AQ.stickyBoard views).
-  function buildBoard() {
-    var wrap = card("board", "Sticky board", "Your notes");
-    var title = wrap.querySelector(".dash__card-title");
-    var slot = el("div", "dash__board");
-    wrap.appendChild(slot);
-    var pending = null; // what the expanded board should open first
-    var c = { id: "board", node: wrap, title: "Sticky board" };
+
+  // --- 4h. best time to study --------------------------------------------------------------------------------------
+  function buildBestTime() {
+    var p = panel({
+      id: "best",
+      hue: "teal",
+      span: 5,
+      eyebrow: "Best time to study",
+      title: "When do you study best?",
+      help: "Based on when you studied, over all the lectures you have watched. Taller bars mean more minutes in that hour."
+    });
+    function render(snap) {
+      var b = p.body;
+      b.textContent = "";
+      var bt = M.bestTime(snap.byHour, snap.heat);
+      b.appendChild(el("p", "n-plain dash-lead-line", bt.sentence));
+      var max = Math.max.apply(null, [1].concat(snap.byHour));
+      var fig = el("figure", "dash-hours");
+      fig.setAttribute("role", "img");
+      fig.setAttribute(
+        "aria-label",
+        bt.peakHour >= 0 ? "Most study happens around " + M.hourName(bt.peakHour) + "." : "No study hours yet."
+      );
+      var plot = el("div", "dash-hours__plot");
+      plot.setAttribute("aria-hidden", "true");
+      snap.byHour.forEach(function (m, h) {
+        var col = el("span", "dash-hours__col");
+        col.title = M.hourName(h) + ": " + Math.round(m) + " min";
+        var bar = el("span", "dash-hours__bar" + (h === bt.peakHour ? " is-peak" : ""));
+        bar.style.height = Math.max(m ? 6 : 2, (m / max) * 100) + "%";
+        col.appendChild(bar);
+        plot.appendChild(col);
+      });
+      fig.appendChild(plot);
+      var axis = el("div", "dash-hours__axis");
+      axis.setAttribute("aria-hidden", "true");
+      ["Night", "Morning", "Afternoon", "Evening"].forEach(function (t) {
+        axis.appendChild(el("span", null, t));
+      });
+      fig.appendChild(axis);
+      var ticks = el("div", "dash-hours__ticks");
+      ticks.setAttribute("aria-hidden", "true");
+      ["12 am", "6 am", "12 pm", "6 pm", "12 am"].forEach(function (t) {
+        ticks.appendChild(el("span", null, t));
+      });
+      fig.appendChild(ticks);
+      b.appendChild(fig);
+    }
+    return { node: p.node, render: render };
+  }
+
+  // --- 4i. playlists: a short summary, the Playlists page does the rest ------------------------------------------
+  // Finish estimate: minutes left on the playlist / minutes a day spent on it over the last 14 days.
+  function finishText(pl, pr, sessions, now) {
+    var from = startOfDay(now).getTime() - 13 * DAY,
+      min = 0;
+    sessions.forEach(function (s) {
+      if (s.playlistId === pl.id && new Date(s.start).getTime() >= from) min += +s.minutes || 0;
+    });
+    var rate = min / 14,
+      left = Math.max(0, (pr.totalSec - pr.watchedSec) / 60);
+    if (rate <= 0 || !left) return "";
+    var d = safe(function () {
+      return AQ.eta.describe(Math.ceil(left / rate), now);
+    }, null);
+    return d ? "Finish " + d.long : "";
+  }
+  function buildPlaylists() {
+    var p = panel({
+      id: "playlists",
+      hue: "blue",
+      span: 4,
+      eyebrow: "Playlists",
+      title: "How far along are your courses?",
+      help: "The share of each playlist's video time you have watched. Open Playlists to manage them."
+    });
+    function render(snap) {
+      var b = p.body;
+      b.textContent = "";
+      if (!snap.playlists.length) {
+        b.appendChild(el("p", "n-plain", "Add a YouTube playlist and it becomes a course with its progress here."));
+        b.appendChild(nlink("Add a playlist", AQ.routes.PLAYLISTS, "line"));
+        return;
+      }
+      var list = snap.playlists
+        .map(function (pl) {
+          return { pl: pl, pr: AQ.store.progress(pl) };
+        })
+        .sort(function (a, c) {
+          var ao = a.pr.pct > 0 && a.pr.pct < 100,
+            co = c.pr.pct > 0 && c.pr.pct < 100;
+          return ao !== co ? (ao ? -1 : 1) : c.pr.pct - a.pr.pct;
+        })
+        .slice(0, 4);
+      var ul = el("ul", "dash-courses");
+      list.forEach(function (x) {
+        var li = el("li");
+        var a = link("", AQ.routes.playlist(x.pl.id), "dash-course");
+        var top = el("span", "dash-course__top");
+        top.appendChild(el("span", "dash-course__name", x.pl.name));
+        top.appendChild(el("span", "dash-course__pct n-num", x.pr.pct + "%"));
+        a.appendChild(top);
+        a.appendChild(meter(x.pr.pct, 100, x.pl.name + " progress"));
+        var meta = x.pr.done + " of " + plural(x.pr.total, "lecture") + " finished";
+        var fin = x.pr.pct > 0 && x.pr.pct < 100 ? finishText(x.pl, x.pr, snap.sessions, snap.now) : "";
+        a.appendChild(el("span", "dash-course__meta", fin ? meta + " · " + fin : meta));
+        li.appendChild(a);
+        ul.appendChild(li);
+      });
+      b.appendChild(ul);
+      var more = snap.playlists.length > list.length ? "All " + snap.playlists.length + " playlists" : "Open playlists";
+      b.appendChild(link(more, AQ.routes.PLAYLISTS, "n-link dash-more"));
+    }
+    return { node: p.node, render: render };
+  }
+
+  // --- 4j. recent notes -----------------------------------------------------------------------------------------------
+  function buildNotes() {
+    var p = panel({
+      id: "notes",
+      hue: "violet",
+      span: 4,
+      eyebrow: "Notes",
+      title: "Your latest notes",
+      help: "The last lectures you made notes for. Open one to read it next to the video."
+    });
+    function render(snap) {
+      var b = p.body;
+      b.textContent = "";
+      if (!snap.notes.length) {
+        b.appendChild(
+          el("p", "n-plain", "Notes you make for a lecture are listed here. Press \u201cGet notes\u201d on any video.")
+        );
+        return;
+      }
+      var ul = el("ul", "dash-notes");
+      snap.notes.forEach(function (n) {
+        var li = el("li");
+        var a = link("", "#/playlist/" + n.playlist.id + "/notes/" + n.videoId, "dash-note-row");
+        a.appendChild(el("span", "dash-note-row__title", n.title));
+        a.appendChild(el("span", "dash-note-row__meta", n.playlist.name + " · " + AQ.util.timeAgo(n.start)));
+        li.appendChild(a);
+        ul.appendChild(li);
+      });
+      b.appendChild(ul);
+    }
+    return { node: p.node, render: render };
+  }
+
+  // --- 4k. AI assistant -----------------------------------------------------------------------------------------------
+  function buildAssistant() {
+    var p = panel({
+      id: "ai",
+      hue: "violet",
+      span: 4,
+      eyebrow: "AI assistant",
+      title: "Ask your notes a question",
+      help: "The assistant answers from your own notes and links each answer to the moment in the video."
+    });
+    function render(snap) {
+      var b = p.body;
+      b.textContent = "";
+      var n = snap.notesReady;
+      b.appendChild(
+        el(
+          "p",
+          "n-plain",
+          n
+            ? "Ask anything about the " +
+                plural(n, "lecture") +
+                " you have notes for. Each answer shows where it came from."
+            : "Make notes for a lecture first, then ask questions about them here."
+        )
+      );
+      b.appendChild(nlink(n ? "Ask a question" : "Open the assistant", "#/ai", n ? "solid" : "line"));
+    }
+    return { node: p.node, render: render };
+  }
+
+  // --- 4l. reminders: the sticky notes (sticky-board.js) ------------------------------------------------------------
+  function buildReminders() {
+    var p = panel({
+      id: "reminders",
+      hue: "amber",
+      span: 12,
+      eyebrow: "Sticky notes",
+      title: "What do you want to remember?",
+      help: "Short notes to yourself, like \u201crevise chapter 3\u201d. They stay on this dashboard until you remove them."
+    });
+    var slot = el("div", "dash-board");
+    p.body.appendChild(slot);
+    // The full board with its editor opens in the app dialog.
+    function openBoard(opts, opener) {
+      if (!AQ.dialog || !AQ.stickyBoard) return;
+      var full = null;
+      var d = AQ.dialog.open({
+        kind: "Sticky notes",
+        title: "Your sticky notes",
+        wide: true,
+        opener: opener || document.activeElement,
+        onClose: function () {
+          if (full && full.destroy) full.destroy();
+        }
+      });
+      full = safe(function () {
+        return AQ.stickyBoard.full(d.body, opts);
+      }, null);
+    }
     var view = AQ.stickyBoard
       ? safe(function () {
           return AQ.stickyBoard.compact(slot, {
             onOpenNote: function (id) {
-              pending = { openId: id };
-              openCard(c);
+              openBoard({ openId: id });
             },
             onNew: function () {
-              pending = { startNew: true };
-              openCard(c);
+              openBoard({ startNew: true });
             }
           });
         }, null)
       : null;
-    if (!view) slot.appendChild(emptyNote("The sticky board is not available in this build."));
-    c.refresh = function () {
-      var n = AQ.sticky ? AQ.sticky.list().length : 0;
-      title.textContent = n ? "Your notes" : "Pin your first note";
-    };
-    c.renderFull = function (container) {
-      var opts = pending || {};
-      pending = null;
-      var full = AQ.stickyBoard
-        ? safe(function () {
-            return AQ.stickyBoard.full(container, opts);
-          }, null)
-        : null;
-      if (!full) {
-        var p = emptyNote("The sticky board is not available in this build.");
-        container.appendChild(p);
-        return {
-          destroy: function () {
-            p.remove();
-          }
-        };
-      }
-      return full;
-    };
-    c.destroy = function () {
-      if (view) view.destroy();
-    };
-    return c;
-  }
-
-  // --- 5k. The HUD hero: arc-reactor core (minutes this week) with orbiting satellites -------------------
-  // AQ.hud.core (hud.js) draws the reactor when it exists; otherwise the fallback from hud-gauges.js.
-  // Each satellite is a button that opens its card through `openById(id)` (given by mount()).
-  function coreSub(m) {
-    return m ? "FCST " + fmtShort(m.projected).toUpperCase() : "";
-  }
-  function satellites(m, openById) {
-    m = m || { streak: 0, goalsOnTrack: 0, goalsOpen: 0, lecturesWatched: 0 };
-    return [
-      {
-        id: "streak",
-        label: "STREAK",
-        value: m.streak + "d",
-        accent: ACCENT.streak,
-        onPick: function () {
-          openById("streak");
-        }
-      },
-      {
-        id: "notes",
-        label: "NOTES/WK",
-        value: String(notesThisWeek()),
-        accent: ACCENT.today,
-        onPick: function () {
-          openById("today");
-        }
-      },
-      {
-        id: "goals",
-        label: "ON TRACK",
-        value: m.goalsOnTrack + "/" + m.goalsOpen,
-        accent: ACCENT.goals,
-        onPick: function () {
-          openById("goals");
-        }
-      },
-      {
-        id: "lectures",
-        label: "LECTURES",
-        value: String(m.lecturesWatched),
-        accent: ACCENT.playlists,
-        onPick: function () {
-          openById("playlists");
-        }
-      }
-    ];
-  }
-  function buildCore(openById) {
-    var wrap = el("section", "dash__core");
-    wrap.setAttribute("data-card", "core");
-    wrap.setAttribute("aria-label", "Minutes studied this week");
-    wrap.style.setProperty("--card-accent", ACCENT.time);
-    wrap.appendChild(el("p", "dash__core-tag", "CORE // WEEKLY OUTPUT"));
-    var centre = el("div", "dash__core-centre");
-    var G = gauges(),
-      core = null,
-      orbit = null;
-    var first = metrics();
-    var opts = { label: "MIN/WEEK", value: String(Math.round(first ? first.totals.week : 0)), sub: coreSub(first) };
-    if (window.AQ && AQ.hud && typeof AQ.hud.core === "function")
-      core = safe(function () {
-        return AQ.hud.core(centre, opts);
-      }, null);
-    if (!core && G) core = G.reactor(centre, opts);
-    if (G) {
-      orbit = G.orbit(centre, satellites(first, openById));
-      wrap.appendChild(orbit.node);
-    } else wrap.appendChild(centre);
-    // the readout strip under the reactor: three numbers that explain the core
-    var strip = el("dl", "dash__core-strip");
-    function cell(label) {
-      var d = el("div", "core-cell");
-      d.appendChild(el("dt", null, label));
-      var v = el("dd");
-      d.appendChild(v);
-      strip.appendChild(d);
-      return v;
-    }
-    var today = cell("TODAY"),
-      mom = cell("MOMENTUM"),
-      pace = cell("PACE");
-    wrap.appendChild(strip);
-    function refresh() {
-      var m = metrics();
-      if (!m) return;
-      if (core && core.set)
-        safe(function () {
-          core.set(String(Math.round(m.totals.week)), coreSub(m));
-        });
-      if (orbit) orbit.set(satellites(m, openById));
-      today.textContent = fmtShort(m.totals.today);
-      mom.textContent = (m.momentum > 0 ? "▲ +" : m.momentum < 0 ? "▼ " : "■ ") + m.momentum + "%";
-      mom.className = m.momentum > 0 ? "is-up" : m.momentum < 0 ? "is-down" : "";
-      pace.textContent = m.pace ? m.pace + "%" : "—";
-    }
+    if (!view) slot.appendChild(el("p", "n-plain", "Sticky notes are not available right now."));
     return {
-      id: "core",
-      node: wrap,
-      title: "Core",
-      refresh: refresh,
+      node: p.node,
+      render: function () {},
       destroy: function () {
-        if (core && core.destroy)
-          safe(function () {
-            core.destroy();
-          });
-        if (orbit) orbit.destroy();
+        if (view && view.destroy) view.destroy();
       }
     };
   }
 
-  // --- 5l. Vitals: focus score gauge + habit radar + HUD readouts --------------------------------------
-  // Full: every computed value with how it is measured, the big radar and the 24-hour clock.
-  // A readout row: SMALL-CAPS LABEL, a monospace value and a tick-mark level bar.
-  function readout(label, accent) {
-    var d = el("div", "readout");
-    if (accent) d.style.setProperty("--card-accent", accent);
-    d.appendChild(el("p", "readout__l", label));
-    var v = el("p", "readout__v", "—");
-    d.appendChild(v);
-    var G = gauges(),
-      bar = G ? G.tickBar(20) : null;
-    if (bar) d.appendChild(bar.node);
-    return {
-      node: d,
-      set: function (text, level) {
-        v.textContent = text;
-        if (bar) bar.set(level);
-      }
-    };
-  }
-  function signed(n) {
-    return (n > 0 ? "+" : "") + n + "%";
-  }
-  // [label, text, level 0..1, explanation] for every value; shared by the compact card and the full view.
-  function vitalRows(m) {
-    var pct = function (n) {
-      return Math.max(0, Math.min(1, n / 100));
-    };
-    return [
-      ["CONSISTENCY", m.consistency + "%", pct(m.consistency), m.activeDays + " active days of the last 30"],
-      ["DAILY AVG", fmtMin(m.dailyAvg), Math.min(1, m.dailyAvg / 60), "minutes over the last 30 days ÷ 30"],
-      [
-        "DEEP WORK",
-        String(m.deepWork),
-        m.sessions30 ? m.deepWork / m.sessions30 : 0,
-        "sessions of 25 min or more, last 30 days (" + m.sessions30 + " total)"
-      ],
-      ["LONGEST", fmtMin(m.longest), Math.min(1, m.longest / 90), "your longest single session"],
-      [
-        "PACE",
-        m.pace ? m.pace + "%" : "—",
-        pct(m.pace),
-        "this week's forecast vs " +
-          (m.paceAgainst === "goal" ? "your weekly goal (" + fmtMin(m.weeklyTarget) + ")" : "last week")
-      ],
-      [
-        "FORECAST",
-        fmtMin(m.projected),
-        m.weeklyTarget
-          ? Math.min(1, m.projected / m.weeklyTarget)
-          : Math.min(1, m.projected / Math.max(1, m.totals.lastWeek || m.projected)),
-        "minutes so far ÷ days elapsed × 7"
-      ],
-      [
-        "MOMENTUM",
-        signed(m.momentum),
-        Math.max(0, Math.min(1, 0.5 + m.momentum / 200)),
-        "last 7 days (" + fmtMin(m.last7) + ") vs the 7 before (" + fmtMin(m.prev7) + ")"
-      ],
-      [
-        "COMPLETION",
-        m.completion + "%",
-        pct(m.completion),
-        m.lecturesWatched + " of " + m.lecturesTotal + " lectures finished, every playlist"
-      ],
-      [
-        "NOTES / LECTURE",
-        m.notesPerLecture.toFixed(2),
-        Math.min(1, m.notesPerLecture),
-        m.notesTotal + " note sessions over the lectures you opened"
-      ],
-      [
-        "PEAK HOUR",
-        m.peakHour >= 0 ? hourLabel(m.peakHour) : "—",
-        m.peakHour >= 0 ? 1 : 0,
-        "the hour of day with the most minutes, all time"
-      ],
-      [
-        "BEST DAY",
-        m.bestWeekday ? m.bestWeekday.slice(0, 3).toUpperCase() : "—",
-        m.bestWeekday ? 1 : 0,
-        "the weekday with the most minutes, all time"
-      ],
-      [
-        "NEXT BADGE",
-        m.milestone ? m.milestone.days + "d" : "MAX",
-        m.milestone ? Math.min(1, m.streak / m.milestone.at) : 1,
-        m.milestone
-          ? "days to " + m.milestone.name + " (" + m.milestone.at + "-day streak)"
-          : "every streak badge unlocked"
-      ],
-      [
-        "ETA",
-        m.finish ? m.finish.label : "—",
-        m.finish ? Math.max(0.05, 1 - Math.min(1, m.finish.days / 60)) : 0,
-        m.finish
-          ? m.finish.name + ": " + m.finish.text + " (remaining minutes ÷ your 14-day pace on it)"
-          : "no playlist is moving yet"
-      ]
-    ];
-  }
-  function buildVitals() {
-    var wrap = card("vitals", "Vitals", "Focus score");
-    var G = gauges();
-    var top = el("div", "vitals__top");
-    var face = el("div", "vitals__face");
-    var arc = G ? G.segArc({ size: 150, segments: 32 }) : null;
-    if (arc) face.appendChild(arc.node);
-    var mid = el("div", "vitals__mid");
-    var score = el("p", "vitals__score", "0");
-    mid.appendChild(score);
-    mid.appendChild(el("p", "vitals__cap", "/ 100 FOCUS"));
-    face.appendChild(mid);
-    top.appendChild(face);
-    var radar = G
-      ? G.radar(
-          [
-            { label: "", value: 0 },
-            { label: "", value: 0 },
-            { label: "", value: 0 },
-            { label: "", value: 0 },
-            { label: "", value: 0 }
-          ],
-          170
-        )
-      : null;
-    if (radar) {
-      var rbox = el("div", "vitals__radar");
-      rbox.appendChild(radar.node);
-      top.appendChild(rbox);
-    }
-    wrap.appendChild(top);
-    var grid = el("div", "readouts");
-    wrap.appendChild(grid);
-    var COMPACT = ["CONSISTENCY", "DAILY AVG", "DEEP WORK", "MOMENTUM", "COMPLETION", "ETA"];
-    var cells = {};
-    COMPACT.forEach(function (k) {
-      var r = readout(k);
-      cells[k] = r;
-      grid.appendChild(r.node);
-    });
-    var numTicker = G ? G.ticker(score) : null;
-
-    var last = null;
-    function refresh() {
-      var m = metrics();
-      if (!m) return;
-      last = m;
-      if (numTicker) numTicker.set(String(m.focus));
-      else score.textContent = String(m.focus);
-      if (arc) arc.set(m.focus / 100);
-      if (radar) radar.set(m.habits);
-      vitalRows(m).forEach(function (row) {
-        if (cells[row[0]]) cells[row[0]].set(row[1], row[2]);
-      });
-    }
-    function renderFull(container) {
-      var m = last || metrics();
-      var box = el("div", "dfull dfull--vitals");
-      if (!m) {
-        box.appendChild(emptyNote("No data yet."));
-        container.appendChild(box);
-        return {
-          destroy: function () {
-            box.remove();
-          }
-        };
-      }
-      var head = el("div", "vitals__full-top");
-      if (G) {
-        var big = G.segArc({ size: 220, segments: 40, value: m.focus / 100 });
-        var f = el("div", "vitals__face vitals__face--lg");
-        f.appendChild(big.node);
-        var mm = el("div", "vitals__mid");
-        mm.appendChild(el("p", "vitals__score", String(m.focus)));
-        mm.appendChild(el("p", "vitals__cap", "/ 100 FOCUS"));
-        f.appendChild(mm);
-        head.appendChild(f);
-        var rb = el("div", "vitals__radar vitals__radar--lg");
-        rb.appendChild(G.radar(m.habits, 260).node);
-        head.appendChild(rb);
-        var cb = el("div", "vitals__clock");
-        cb.appendChild(G.clock24(m.hours, 220).node);
-        cb.appendChild(el("p", "readout__l", "24H STUDY CLOCK"));
-        head.appendChild(cb);
-      }
-      box.appendChild(head);
-      box.appendChild(
-        el(
-          "p",
-          "dash__hint muted",
-          "Focus score = 40% consistency (active days / 30) + 35% goals on track (or weekly pace) + 25% streak (days / 30)."
-        )
-      );
-      var list = el("div", "readouts readouts--full");
-      vitalRows(m).forEach(function (row) {
-        var r = readout(row[0]);
-        r.set(row[1], row[2]);
-        r.node.appendChild(el("p", "readout__why", row[3]));
-        list.appendChild(r.node);
-      });
-      box.appendChild(list);
-      container.appendChild(box);
-      return {
-        destroy: function () {
-          box.remove();
-        }
-      };
-    }
-    return { id: "vitals", node: wrap, title: "Vitals", refresh: refresh, renderFull: renderFull };
-  }
-
-  // ===== 6. The dashboard screen =====
-  // `?open=<id>` in the query string (e.g. ?open=time) opens a card right after mounting.
-  function openParam() {
-    var m = /[?&]open=([a-z]+)/i.exec(
-      safe(function () {
-        return location.search;
-      }, "")
-    );
-    return m ? m[1].toLowerCase() : null;
-  }
+  // ===== 5. mount =====
   /**
-   * Draws the dashboard into `container` and keeps it live (charts re-draw when activity, goals or
-   * playlists change).
-   * @param {HTMLElement} container the #view element
-   * @returns {{destroy: function(): void}} stops every timer, listener and effect and removes the screen
+   * Draws the dashboard into `container` and keeps it live: it redraws when the activity log, streak,
+   * goals, playlists or notes change, and at midnight. The clock ticks on its own.
+   * @param {HTMLElement} container
+   * @returns {{destroy: function(): void}}
    */
   function mount(container) {
-    var alive = true;
-    var tot = totals();
     var root = el("div", "dash");
-    // the backdrop behind the glass: motion.js draws a living aurora, otherwise a still gradient from CSS
-    var bg = el("div", "dash__bg");
-    bg.setAttribute("aria-hidden", "true");
-    root.appendChild(bg);
-    var m = motion();
-    var bgHandle =
-      m && typeof m.aurora === "function"
-        ? safe(function () {
-            return m.aurora(bg);
-          }, null)
-        : null;
-    if (bgHandle) bg.classList.add("is-live");
-    var header = buildHeader(tot, logLines);
+    var header = buildHeader();
     root.appendChild(header.node);
 
-    // HUD layout (css grid areas): left column | the core + vitals in the middle | right column,
-    // then a bottom row. The core is listed as a card too, so the neural layer can join it to the others.
-    var grid = el("div", "dash__grid");
-    var cards = [];
-    function openById(id) {
-      var c = cards.filter(function (x) {
-        return x.id === id;
-      })[0];
-      if (!c) return;
-      // the streak view attaches expand to its own inner card, so click that element (clicks don't bubble down)
-      if (c.id === "streak")
-        (c.node.querySelector(".xp-card") || c.node).dispatchEvent(
-          new MouseEvent("click", { bubbles: true, cancelable: true })
-        );
-      else if (c.node.classList.contains("is-expandable")) openCard(c);
-    }
-    cards = [
-      buildCore(openById),
+    var parts = [
+      buildContinue(),
+      buildWeekly(),
       buildStreak(),
       buildToday(),
-      buildGoals(),
-      buildVitals(),
-      buildTimeStudied(function () {
-        /* the day's sessions show inside the Time panel itself */
-      }),
+      buildBadges(),
+      buildTrend(),
       buildBestTime(),
-      buildCourses(),
-      buildSplit(),
-      buildContinue(),
-      buildBoard()
+      buildPlaylists(),
+      buildNotes(),
+      buildAssistant(),
+      buildReminders()
     ];
-    cards.forEach(function (c) {
-      grid.appendChild(c.node);
+    var grid = el("div", "n-grid dash-grid");
+    parts.forEach(function (x) {
+      grid.appendChild(x.node);
     });
     root.appendChild(grid);
     container.appendChild(root);
 
-    function refreshAll() {
+    var alive = true,
+      timer = 0,
+      day = dayKey(new Date());
+    function renderAll() {
+      timer = 0;
       if (!alive) return;
-      tot = totals();
-      var focus = root.querySelector(".dash__focus");
-      if (focus) focus.textContent = focusLine(tot);
-      cards.forEach(function (c) {
-        if (c.refresh)
-          safe(function () {
-            c.refresh(tot);
-          });
+      var snap = snapshot();
+      header.render(snap);
+      parts.forEach(function (x) {
+        safe(function () {
+          x.render(snap);
+        });
       });
     }
-    refreshAll();
+    // Several stores can change in one go (a watched video updates progress, activity and streak).
+    function schedule() {
+      if (alive && !timer) timer = setTimeout(renderAll, 120);
+    }
+    renderAll();
 
-    // expand + hover effects (all optional), then the staggered reveal
-    var effects = []; // motion.js handles, destroyed with the screen
-    if (bg.classList.contains("is-live")) effects.push(bgHandle);
-    cards.forEach(function (c) {
-      if (c.id !== "streak" && c.id !== "core") {
-        attachExpand(c);
-        effects = effects.concat(decorate(c.node, 2));
-      }
+    var unsubs = [];
+    [AQ.activity, AQ.streak, AQ.goals, AQ.notesJobs, AQ.sticky].forEach(function (src) {
+      var u =
+        src && typeof src.subscribe === "function"
+          ? safe(function () {
+              return src.subscribe(schedule);
+            }, null)
+          : null;
+      if (typeof u === "function") unsubs.push(u);
     });
-    if (m && typeof m.reveal === "function") {
-      var rv = safe(function () {
-        return m.reveal(grid);
-      }, null);
-      if (rv) {
-        effects.push(rv);
-        grid.classList.add("is-motion");
-      } // with motion.js present it plays the entrance instead of the CSS one
-    }
+    AQ.store.subscribe(schedule); // store.subscribe has no unsubscribe; `alive` makes it a no-op after destroy
 
-    // ----- HUD and neural layer -----
-    // Backdrop (hex grid + perspective floor), HUD frames on every card, and the neural canvas whose threads
-    // join the cards. All handles go into `effects`, so destroy() below cleans them up.
-    if (AQ.hud) {
-      effects.push(
-        safe(function () {
-          return AQ.hud.backdrop(root);
-        }, null)
-      );
-      cards.forEach(function (c) {
-        effects.push(
-          safe(function () {
-            return AQ.hud.frame(c.node);
-          }, null)
-        );
-      });
+    var tick = setInterval(function () {
+      header.tick();
+      var k = dayKey(new Date());
+      if (k !== day) {
+        day = k;
+        renderAll(); // a new day: today's numbers start again
+      }
+    }, 1000);
+    function onVisible() {
+      if (!document.hidden) schedule();
     }
-    if (AQ.neural) {
-      effects.push(
-        safe(function () {
-          return AQ.neural.mount(grid, {
-            cards: cards.map(function (c) {
-              return { id: c.id, el: c.node, accent: ACCENT[c.id] };
-            })
-          });
-        }, null)
-      );
-    }
-
-    // ?open=<id>: open that card once the reveal has settled
-    var wanted = openParam(),
-      openTimer = 0;
-    if (wanted) {
-      openTimer = setTimeout(
-        function () {
-          if (!alive) return;
-          openById(wanted);
-        },
-        reducedMotion() ? 50 : 700
-      );
-    }
-
-    // re-draw when activity or playlists change (charts animate in place)
-    var unsubActivity = subscribeActivity(refreshAll);
-    var unsubGoals = safe(function () {
-      return AQ.goals && AQ.goals.subscribe ? AQ.goals.subscribe(refreshAll) : null;
-    }, null);
-    var storeTimer = 0;
-    function onStore() {
-      clearTimeout(storeTimer);
-      storeTimer = setTimeout(refreshAll, 50);
-    }
-    AQ.store.subscribe(onStore); // store.subscribe has no unsubscribe; `alive` makes it a no-op after destroy
+    document.addEventListener("visibilitychange", onVisible);
 
     return {
       destroy: function () {
         alive = false;
-        clearTimeout(storeTimer);
-        clearTimeout(openTimer);
-        safe(header.destroy); // the live clock + system log timers
-        if (typeof unsubActivity === "function") safe(unsubActivity);
-        if (typeof unsubGoals === "function") safe(unsubGoals);
-        if (AQ.expand && typeof AQ.expand.closeAll === "function")
-          safe(function () {
-            AQ.expand.closeAll();
-          });
-        effects.forEach(function (h) {
-          if (h && typeof h.destroy === "function")
-            safe(function () {
-              h.destroy();
-            });
+        clearTimeout(timer);
+        clearInterval(tick);
+        document.removeEventListener("visibilitychange", onVisible);
+        unsubs.forEach(function (u) {
+          safe(u);
         });
-        cards.forEach(function (c) {
-          if (c.handle && c.handle.destroy)
-            safe(function () {
-              c.handle.destroy();
-            });
-          if (c.destroy) safe(c.destroy);
+        parts.forEach(function (x) {
+          if (x.destroy) safe(x.destroy);
         });
-        if (root.parentNode) root.parentNode.removeChild(root);
+        root.remove();
       }
     };
   }
 
-  // ===== 7. The generic "Coming soon" screen (used by the AI route) =====
   /**
-   * Draws a "Coming soon" placeholder with a link back to the dashboard.
+   * The "Coming soon" screen for routes that have no page yet.
    * @param {HTMLElement} container
-   * @param {{title?: string, text?: string}} [opts]
+   * @param {{title: string, text: string}} opts
    * @returns {{destroy: function(): void}}
    */
   function mountSoon(container, opts) {
-    opts = opts || {};
-    var box = el("div", "empty soon");
-    box.appendChild(el("p", "dash__tag", "Coming soon"));
-    var h1 = el("h1", "empty__title", opts.title || "Coming soon");
-    h1.tabIndex = -1;
-    h1.setAttribute("data-focus-fallback", "");
-    box.appendChild(h1);
-    box.appendChild(el("p", "muted", opts.text || "We are still building this."));
-    var a = el("a", "btn btn--ghost btn--sm", "Back to dashboard");
-    a.href = "#/dashboard";
-    box.appendChild(a);
+    var box = el("section", "n-panel dash-soon");
+    box.appendChild(el("p", "n-eyebrow", "Coming soon"));
+    box.appendChild(el("h1", "n-panel__title", opts.title));
+    box.appendChild(el("p", "n-plain", opts.text));
+    box.appendChild(nlink("Back to the dashboard", AQ.routes.HOME, "line"));
     container.appendChild(box);
     return {
       destroy: function () {
-        if (box.parentNode) box.parentNode.removeChild(box);
+        box.remove();
       }
     };
   }
 
-  // ===== 8. Public API =====
   AQ.dashboardView = { mount: mount };
   AQ.comingSoonView = { mount: mountSoon };
 })();

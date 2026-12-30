@@ -6,8 +6,8 @@
      and the date fade in. Several unlocks are queued and shown one after another.
 
    How it fits:
-     Depends on AQ.streak (streak.js) for the numbers, and wraps AQ.neural.mount (neural.js) to keep the
-     dashboard's neural handle for a pulse, so it loads after both and before dashboard.js. It never
+     Depends on AQ.streak (streak.js) for the numbers, so it loads after it and before dashboard.js, which
+     lists the badges with `list()` in its "Badges" panel. It never
      changes streak.js: it subscribes from the outside. Styles: css/achievements.css.
      Celebrated badge ids are kept in localStorage `aq.achievements.seen.v1` so a badge is shown once
      per browser. On the very first run, badges the user already has are marked as seen silently.
@@ -63,7 +63,6 @@ window.AQ = window.AQ || {};
   var queue = []; // badges waiting to be shown
   var showing = false; // a modal is open right now
   var memorySeen = {}; // fallback when localStorage is unavailable
-  var neuralHandle = null; // last AQ.neural.mount() result (see section 9)
 
   // ===== 3. "seen" storage (try/catch, in-memory fallback) =====
   function readSeen() {
@@ -220,7 +219,7 @@ window.AQ = window.AQ || {};
     actions.appendChild(okBtn);
     var viewBtn = null;
     if (badge.icon === "flame" || badge.source === "streak") {
-      viewBtn = el("button", "ach-btn", "View streak");
+      viewBtn = el("button", "ach-btn", "View badges");
       viewBtn.type = "button";
       actions.appendChild(viewBtn);
     }
@@ -308,7 +307,7 @@ window.AQ = window.AQ || {};
     });
     if (viewBtn)
       viewBtn.addEventListener("click", function () {
-        close("view-streak");
+        close("view-badges");
       });
   }
 
@@ -554,45 +553,26 @@ window.AQ = window.AQ || {};
     return stop;
   }
 
-  // ===== 10. after closing: open the streak panel, pulse the neural net, glow the badge =====
+  // ===== 10. after closing: scroll to the dashboard's badges panel and highlight the badge =====
   function afterClose(badge, action) {
-    if (action === "view-streak") {
-      var card =
-        document.querySelector(".dash__card--streak .xp-card") || document.querySelector(".dash__card--streak");
-      if (card && typeof card.click === "function") card.click();
-    }
-    try {
-      if (neuralHandle && neuralHandle.pulse) neuralHandle.pulse("core", "streak");
-    } catch {
-      /* optional */
+    var panel = document.getElementById("dash-badges");
+    if (action === "view-badges" && panel) {
+      panel.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" });
     }
     setTimeout(
       function () {
-        glowBadge(badge.name);
+        glowBadge(badge.id);
       },
-      action === "view-streak" ? 700 : 50
+      action === "view-badges" ? 600 : 50
     );
   }
-  function glowBadge(name) {
-    Array.prototype.forEach.call(document.querySelectorAll(".stk-badge"), function (li) {
-      var t = li.querySelector(".stk-badge__t");
-      if (!t || t.textContent !== name) return;
-      li.classList.add("ach-glow");
-      setTimeout(function () {
-        li.classList.remove("ach-glow");
-      }, 2000);
-    });
-  }
-
-  // Wrap AQ.neural.mount (neural.js loads before us) to keep the dashboard's handle for pulses.
-  if (AQ.neural && typeof AQ.neural.mount === "function" && !AQ.neural.mount.__achWrapped) {
-    var originalMount = AQ.neural.mount;
-    AQ.neural.mount = function () {
-      var handle = originalMount.apply(this, arguments);
-      neuralHandle = handle;
-      return handle;
-    };
-    AQ.neural.mount.__achWrapped = true;
+  function glowBadge(id) {
+    var li = document.querySelector('.n-medal[data-badge="' + id + '"]');
+    if (!li) return;
+    li.classList.add("ach-glow");
+    setTimeout(function () {
+      li.classList.remove("ach-glow");
+    }, 2000);
   }
 
   // ===== 11. public API =====
@@ -620,6 +600,15 @@ window.AQ = window.AQ || {};
   function celebrate(badge) {
     enqueue(withDate(badge || {}));
   }
+  /**
+   * The registered badges in the order they were added, without their isEarned function.
+   * @returns {Array<{id: string, name: string, tier: string, criteria: string, number?: number, source?: string}>}
+   */
+  function list() {
+    return defs.map(function (d) {
+      return { id: d.id, name: d.name, tier: d.tier, criteria: d.criteria, number: d.number, source: d.source };
+    });
+  }
   function findDef(id) {
     return (
       defs.filter(function (d) {
@@ -628,7 +617,7 @@ window.AQ = window.AQ || {};
     );
   }
 
-  // Streak milestones (same numbers and names as MILESTONES in streak.js).
+  // Streak milestones (the numbers and names of AQ.streak.MILESTONES).
   var STREAK_BADGES = [
     { n: 7, id: "spark", name: "Spark", tier: "bronze", criteria: "Kept a 7-day learning streak" },
     { n: 30, id: "blaze", name: "Blaze", tier: "silver", criteria: "Kept a 30-day learning streak" },
@@ -655,7 +644,8 @@ window.AQ = window.AQ || {};
 
   AQ.achievements = {
     register: register,
-    celebrate: celebrate
+    celebrate: celebrate,
+    list: list
   };
 
   // ===== 12. start: first-run silence, ?celebrate=<id>, then watch the streak =====

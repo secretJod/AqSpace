@@ -45,7 +45,7 @@ css/
   tokens.css          Noir design tokens: fonts, surfaces, ink, the seven-hue spectrum, one hue per area
   styles.css          base: top bar, buttons, dialog, playlist grid and rows, split view
   noir.css            Noir components (buttons, switch, panels, chips, help tips) and every screen's finish; loaded last
-  <feature>.css       one file per feature (streak, goals, dashboard, navbar, profile, ...)
+  <feature>.css       one file per feature (goals, dashboard, navbar, profile, ...)
 fonts/                self-hosted Newsreader, Inter Tight and JetBrains Mono (woff2) with their OFL licences
 js/
   core/               data and helpers, no screens
@@ -73,10 +73,9 @@ js/
     smart/            Smart arrange (best order + missing topics) and its animation
     profile/          profile menu, sign-in and expired-session screens
     navbar/           bottom navigation bar
-    streak/           daily streak data and card
+    streak/           daily streak data
     achievements/     "achievement unlocked" celebration
-    dashboard/        dashboard screen, charts, goals, sticky board, activity log, HUD effects
-  vendor/             Chart.js, vendored because the CSP forbids CDNs (not linted, not formatted)
+    dashboard/        dashboard screen and its pure metrics, goals, sticky board, activity log
   app.js              router and the playlist screens; loaded last
 ```
 
@@ -95,8 +94,8 @@ so on. Public functions carry JSDoc.
 `drive-sync.js` and `boot.js`. boot.js finds the API, asks who is signed in (`GET /api/v1/auth/status`), lets
 `AQ.storage` pick that account's storage, opens the account's IndexedDB database (moving any data the server still
 holds into it first, and on a device with no data offering to restore it from Google Drive), and only then loads every other script
-from its `APP_SCRIPTS` list, top to bottom, in five commented groups: core, playlist features, dashboard effects and
-streak, the dashboard, and finally `app.js`. While a file loads it may only use `AQ.*` pieces from files above it.
+from its `APP_SCRIPTS` list, top to bottom, in five commented groups: core, playlist features, streak and
+badges, the dashboard, and finally `app.js`. While a file loads it may only use `AQ.*` pieces from files above it.
 Inside event handlers and render functions anything is fine, because by then every file has loaded. Optional pieces
 are checked before use (`if (AQ.split) AQ.split.reset();`), so a missing feature never breaks the page.
 
@@ -359,5 +358,4 @@ If the feature needs a new endpoint, that work happens in `apps/api` first; the 
 |                   | `watched` is time actually played and drives progress bars, completion and goals                |
 | route             | the part of the address after `#`, e.g. `#/playlist/data-science`                               |
 | FLIP              | animation trick: measure First and Last positions, Invert with a transform, Play (split view)   |
-| `?open=<id>`      | opens one dashboard card on load, e.g. `/?open=time#/dashboard`                                 |
 | `?celebrate=<id>` | shows the achievement modal for a badge, for testing (e.g. `?celebrate=blaze`)                  |

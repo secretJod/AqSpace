@@ -8,8 +8,8 @@
      Pure: no storage, no DOM, so node:test checks it (test/eta.test.js).
 
    How it fits:
-     Loaded by boot.js before the dashboard files. hud-metrics.js attaches `describe()` to its finish
-     estimate and dashboard.js shows `short` on the chip and `long` in the tooltip.
+     Loaded by boot.js before the dashboard files. dashboard.js uses `describe()` for the finish
+     estimate of each course in the "How far along are your courses?" panel (the `long` sentence).
 
    Public API:
      AQ.eta.LONG_DAYS                 -> 365 (from here on the estimate is "over a year")
