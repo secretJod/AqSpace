@@ -230,25 +230,9 @@
     return prefix + "-" + uidN;
   }
 
-  /** A "?" that explains a figure in plain words, on hover and on keyboard focus. */
-  function help(text) {
-    var id = uid("dash-help");
-    var wrap = el("span", "n-help");
-    var btn = el("button", "n-help__btn", "?");
-    btn.type = "button";
-    btn.setAttribute("aria-label", "What does this show?");
-    btn.setAttribute("aria-describedby", id);
-    var tip = el("span", "n-help__tip", text);
-    tip.id = id;
-    tip.setAttribute("role", "tooltip");
-    wrap.appendChild(btn);
-    wrap.appendChild(tip);
-    return wrap;
-  }
-
   /**
-   * A panel: <section class="n-panel n-hue-*"> with an eyebrow, a title (the plain question), a help tip
-   * and optional tools on the right. Returns { node, title, body, tools } where body is redrawn by render().
+   * A panel: <section class="n-panel n-hue-*"> with an eyebrow, a title (the plain question) and
+   * optional tools on the right. Returns { node, title, body, tools } where body is redrawn by render().
    */
   function panel(opts) {
     var s = el("section", "n-panel n-hue-" + opts.hue + " dash-panel dash-" + opts.id + " n-span-" + opts.span);
@@ -260,7 +244,6 @@
     h.id = s.id + "-title";
     var title = el("span", null, opts.title || "");
     h.appendChild(title);
-    if (opts.help) h.appendChild(help(opts.help));
     left.appendChild(h);
     head.appendChild(left);
     var tools = el("div", "n-panel__tools");
@@ -525,8 +508,7 @@
       hue: "green",
       span: 5,
       eyebrow: "Weekly goal",
-      title: "Are you on track this week?",
-      help: "Your study minutes from Monday to Sunday against your weekly goal. Set the goal below."
+      title: "Are you on track this week?"
     });
     var main = el("div");
     p.body.appendChild(main);
@@ -716,8 +698,7 @@
       hue: "red",
       span: 4,
       eyebrow: "Daily streak",
-      title: "Did you study each day?",
-      help: "Your streak counts the days in a row on which you watched a lecture or made notes."
+      title: "Did you study each day?"
     });
     var calOpen = false;
     function render(snap) {
@@ -764,8 +745,7 @@
       hue: "teal",
       span: 4,
       eyebrow: "Today",
-      title: "How is today going?",
-      help: "Minutes you studied today against your daily target. Set the target with a minutes goal."
+      title: "How is today going?"
     });
     function render(snap) {
       var b = p.body;
@@ -811,8 +791,7 @@
       hue: "amber",
       span: 4,
       eyebrow: "Badges",
-      title: "",
-      help: "Badges reward studying several days in a row. Each one unlocks once your best run reaches its number of days."
+      title: ""
     });
     function render(snap) {
       var b = p.body,
@@ -859,8 +838,7 @@
       hue: "teal",
       span: 7,
       eyebrow: "Trend",
-      title: "Are you studying more or less?",
-      help: "Each bar is one day. Taller bars mean more minutes studied that day. The dashed line is your daily target."
+      title: "Are you studying more or less?"
     });
     var last = null;
     p.tools.appendChild(
@@ -960,8 +938,7 @@
       hue: "teal",
       span: 5,
       eyebrow: "Best time to study",
-      title: "When do you study best?",
-      help: "Based on when you studied, over all the lectures you have watched. Taller bars mean more minutes in that hour."
+      title: "When do you study best?"
     });
     function render(snap) {
       var b = p.body;
@@ -1025,8 +1002,7 @@
       hue: "blue",
       span: 4,
       eyebrow: "Playlists",
-      title: "How far along are your courses?",
-      help: "The share of each playlist's video time you have watched. Open Playlists to manage them."
+      title: "How far along are your courses?"
     });
     function render(snap) {
       var b = p.body;
@@ -1075,8 +1051,7 @@
       hue: "violet",
       span: 4,
       eyebrow: "Notes",
-      title: "Your latest notes",
-      help: "The last lectures you made notes for. Open one to read it next to the video."
+      title: "Your latest notes"
     });
     function render(snap) {
       var b = p.body;
@@ -1108,8 +1083,7 @@
       hue: "violet",
       span: 4,
       eyebrow: "AI assistant",
-      title: "Ask your notes a question",
-      help: "The assistant answers from your own notes and links each answer to the moment in the video."
+      title: "Ask your notes a question"
     });
     function render(snap) {
       var b = p.body;
@@ -1138,8 +1112,7 @@
       hue: "amber",
       span: 12,
       eyebrow: "Sticky notes",
-      title: "What do you want to remember?",
-      help: "Short notes to yourself, like \u201crevise chapter 3\u201d. They stay on this dashboard until you remove them."
+      title: "What do you want to remember?"
     });
     var slot = el("div", "dash-board");
     p.body.appendChild(slot);

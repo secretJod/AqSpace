@@ -716,9 +716,9 @@ a.n-chip:hover,
 .ai-badge--server {
   --hue: var(--n-ink-2);
 }
-/* Help tip: a "?" that explains a figure in plain words, on hover and on keyboard focus. */
+/* Card info: a "?" button on a card heading, and the one shared info card (js/ui/card-info.js) that says in
+   plain words what the card does. The info card is fixed-position, so it never shifts the layout. */
 .n-help {
-  position: relative;
   display: inline-block;
   margin-left: 8px;
   vertical-align: 2px;
@@ -732,35 +732,61 @@ a.n-chip:hover,
   background: var(--n-well);
   color: var(--n-ink-2);
   font: 600 11px/1 var(--n-sans);
-  cursor: help;
-}
-.n-help__tip {
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 8px);
-  z-index: 5;
-  width: max-content;
-  max-width: 240px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: #1c2026;
-  border: 1px solid var(--n-line-2);
-  box-shadow: 0 10px 24px -8px rgb(0 0 0 / 0.8);
-  font: 400 0.8125rem/1.4 var(--n-sans);
   letter-spacing: 0;
   text-transform: none;
-  color: var(--n-ink);
-  opacity: 0;
-  transform: translate(-50%, 4px);
+  cursor: help;
   transition:
-    opacity 140ms var(--n-ease),
-    transform 140ms var(--n-ease);
-  pointer-events: none;
+    color 140ms var(--n-ease),
+    border-color 140ms var(--n-ease);
 }
-.n-help:hover .n-help__tip,
-.n-help__btn:focus-visible + .n-help__tip {
+.n-help__btn:hover,
+.n-help__btn[aria-expanded="true"] {
+  color: var(--n-ink);
+  border-color: var(--n-line-3);
+}
+/* a larger touch target without a larger circle */
+@media (pointer: coarse) {
+  .n-help__btn {
+    position: relative;
+  }
+  .n-help__btn::after {
+    content: "";
+    position: absolute;
+    inset: -12px;
+  }
+}
+.n-info {
+  position: fixed;
+  z-index: 1000;
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #15181d;
+  border: 1px solid var(--n-line-2);
+  border-left: 2px solid var(--n-ink-3);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.04) inset,
+    0 14px 32px -10px rgb(0 0 0 / 0.85);
+  font: 400 0.8125rem/1.45 var(--n-sans);
+  color: var(--n-ink);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px) scale(0.98);
+  transform-origin: top left;
+}
+.n-info[data-side="above"] {
+  transform: translateY(-4px) scale(0.98);
+  transform-origin: bottom left;
+}
+.n-info.is-open {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: none;
+  transition:
+    opacity 160ms var(--n-ease),
+    transform 260ms var(--n-spring);
 }
 .empty {
   border-style: solid;
@@ -1112,7 +1138,9 @@ a.n-chip:hover,
   .n-switch::after,
   .ai-opt input[type="checkbox"]::after,
   .n-tab::after,
-  .n-help__tip {
+  .n-help__btn,
+  .n-info,
+  .n-info.is-open {
     transition: none;
   }
   .modal__dialog,

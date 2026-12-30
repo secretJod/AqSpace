@@ -57,6 +57,8 @@ window.AQ = window.AQ || {};
 
     // 2. Shared widgets and the playlist features (notes, player, split view, import, smart arrange)
     "js/ui/dialog.js",
+    "js/ui/card-info-texts.js", // the plain "what is this?" text of every card
+    "js/ui/card-info.js", // shows that text on hover, keyboard focus or a tap on "?"
     "js/features/ai/ai-keys.js", // AI keys: the Settings prompt + requireKey gate used by notes and Smart arrange below
     "js/features/notes/notes-jobs.js",
     "js/features/notes/note-button.js",
