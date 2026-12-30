@@ -1,0 +1,13 @@
+{
+  "name": "aqspace-perf",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Repeatable speed test: loads the main AQspace screens in a real browser and checks the speed budgets.",
+  "type": "module",
+  "scripts": {
+    "perf": "node perf.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.57.0"
+  }
+}
