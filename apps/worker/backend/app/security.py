@@ -4,7 +4,8 @@ What this file does
     ``register_security(app)`` installs:
       1. a before-request guard (DNS-rebinding protection: only local host names; POSTs and the
          playlist lookup must come from a local page)
-      2. an after-request hook adding security headers (CSP, X-Frame-Options, no-store, ...)
+      2. after-request hooks: one latency sample per request (``notes_engine.timings``, plus a
+         ``Server-Timing: worker;dur=..`` header) and the security headers (CSP, X-Frame-Options, ...)
       3. JSON error handlers for 404 / 405 / 413 / 500
 
 Called by ``server.create_app``.
@@ -15,7 +16,11 @@ Read next
 
 from __future__ import annotations
 
-from flask import Flask, Response, jsonify, request
+import time
+
+from flask import Flask, Response, g, jsonify, request
+
+from notes_engine import timings
 
 from .settings import CSP_APP, CSP_FILE, CSP_NOTES, GENERIC_ERROR, LOCAL_HOST_RE, LOCAL_ORIGIN_RE
 
@@ -24,6 +29,10 @@ def register_security(app: Flask) -> None:
     """Install the request guard, the security headers and the JSON error pages on ``app``."""
 
     # ---- 1. Request guard ------------------------------------------------------------------
+    @app.before_request
+    def _start_clock():
+        g.started_at = time.perf_counter()
+
     @app.before_request
     def _guard():
         # DNS-rebinding guard: only answer to local host names
@@ -40,6 +49,16 @@ def register_security(app: Flask) -> None:
         return None
 
     # ---- 2. Security headers -----------------------------------------------------------------
+    @app.after_request
+    def _time_request(resp: Response):
+        # The route rule ("/api/jobs/<job_id>"), never the real path, so no id ends up in the metrics.
+        started = g.get("started_at")
+        if started is not None and request.url_rule is not None:
+            ms = (time.perf_counter() - started) * 1000
+            timings.record(f"{request.method} {request.url_rule.rule}", ms, ok=resp.status_code < 500)
+            resp.headers["Server-Timing"] = f"worker;dur={ms:.1f}"
+        return resp
+
     @app.after_request
     def _headers(resp: Response):
         resp.headers["X-Content-Type-Options"] = "nosniff"

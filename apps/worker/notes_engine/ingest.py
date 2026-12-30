@@ -64,6 +64,7 @@ from urllib.parse import urlparse
 import requests
 
 from . import cache as disk_cache
+from .ai import tracing
 from .transcripts import youtube_auth
 from .transcripts.chunking import chunk_transcript, format_timestamp
 from .transcripts.cleaning import build_segments, clean_text, dedupe_cues, merge_cues, parse_json3, parse_vtt
@@ -900,7 +901,16 @@ def _fetch_via_whisper(
                 55 + int(40 * i / n),
                 f"Transcribing audio {i + 1}/{n} ({format_timestamp(offset)})...",
             )
-            segs, lang = transcriber.transcribe(path)
+            engine = getattr(transcriber, "name", "speech-to-text")
+            with tracing.span(
+                f"speech-to-text: {engine}",
+                "llm",
+                inputs={"chunk": i + 1, "of": n},
+                metadata={"provider": engine, "model": GROQ_MODEL if engine == "groq" else "faster-whisper"},
+                keys=(getattr(transcriber, "_key", "") or "",),
+            ) as run:
+                segs, lang = transcriber.transcribe(path)
+                run.end({"segments": len(segs), "language": lang})
             kept = []
             for seg in segs:
                 if float(seg.get("no_speech_prob", 0) or 0) > 0.9:

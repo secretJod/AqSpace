@@ -9,8 +9,9 @@ A tracing failure (network, bad key, package bug) is swallowed: it must never br
 
 Who calls it
     ``llm._Client.complete`` (one "llm" run per model call), ``llm.generate_notes``,
-    ``smart_playlist.analyze`` and ``assistant.answer_question`` (parent runs), and
-    ``embeddings.embed_texts`` (one "embedding" run per batch).
+    ``smart_playlist.analyze`` and ``assistant.answer_question`` (parent runs),
+    ``embeddings.embed_texts`` (one "embedding" run per batch) and ``ingest`` (one
+    "speech-to-text" run per audio chunk, Groq Whisper or local faster-whisper).
 
 Read next: ``key_safety.py`` for the key patterns that are scrubbed.
 """
@@ -24,6 +25,7 @@ import time
 from collections.abc import Iterator
 from typing import Any
 
+from .. import timings
 from .key_safety import KEY_PATTERNS
 
 log = logging.getLogger(__name__)
@@ -96,7 +98,25 @@ def span(
     ``keys`` are the exact secrets in play (removed even when they match no known pattern).
     ``parent`` is a run tree to attach to when the body runs on another thread. Exceptions from the
     body propagate unchanged; their class name is recorded as ``error_class``.
+    The duration is always recorded in ``timings`` as ``ai.<run_type>: <name>`` (served by
+    ``GET /api/metrics``), so step latencies are visible even when LangSmith is off.
     """
+    with timings.timed(f"ai.{run_type}: {name}"):
+        with _trace(name, run_type, inputs=inputs, metadata=metadata, keys=keys, parent=parent) as handle:
+            yield handle
+
+
+@contextlib.contextmanager
+def _trace(
+    name: str,
+    run_type: str,
+    *,
+    inputs: dict | None,
+    metadata: dict | None,
+    keys: tuple[str, ...],
+    parent: Any,
+) -> Iterator[Span]:
+    """The LangSmith part of ``span()``: a no-op handle when tracing is off."""
     if not enabled():
         yield Span(None, keys)
         return
