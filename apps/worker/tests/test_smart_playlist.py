@@ -117,8 +117,10 @@ def validate_result(res, video_ids, known_playlist=None):
 
 
 def validate_usage(u):
-    assert set(u) == {"calls", "total_tokens", "wall_seconds", "api_seconds", "waiting_seconds"}
-    assert u["calls"] >= 1 and all(u[k] >= 0 for k in u)
+    required = {"calls", "total_tokens", "wall_seconds", "api_seconds", "waiting_seconds"}
+    assert required <= set(u) <= required | {"cached", "steps"}
+    assert u["calls"] >= 1 and all(u[k] >= 0 for k in required)
+    assert u["cached"] is False and all(sec >= 0 for sec in u["steps"].values())
 
 
 # ---- pure verification --------------------------------------------------------------------------------------------
@@ -286,7 +288,7 @@ class FakeClient:
     def _post(self, url, headers, body):
         return {"usageMetadata": {"totalTokenCount": 100}}
 
-    def ask_json(self, messages, max_tokens, temperature=0.3):
+    def ask_json(self, messages, max_tokens, temperature=0.3, read_timeout=None):
         self._post("u", {}, {})
         system, user = messages
         self.prompts.append(user)
@@ -422,7 +424,7 @@ def test_profiler_halves_the_batch_when_truncated():
         def __init__(self):
             self.sizes = []
 
-        def ask_json(self, messages, max_tokens, temperature=0.3):
+        def ask_json(self, messages, max_tokens, temperature=0.3, read_timeout=None):
             n = messages[1].count("--- video_id:")
             self.sizes.append(n)
             if n > 1:
@@ -712,3 +714,132 @@ def test_no_own_fetching_in_smart_playlist():
     src = inspect.getsource(sp)
     for banned in ("youtube_transcript_api", "_fetch_via_", "timedtext", "requests.get"):
         assert banned not in src
+
+
+# ---- speed: parallel profiler batches, parallel Sequencer + Gap analyst, caches ------------------------------------
+MANY = [c * 11 for c in "abcdefghij"]
+
+
+def _many_videos():
+    return [{"id": i, "title": f"T {i}", "channel": "C", "duration_sec": 300} for i in MANY]
+
+
+class SlowClient(FakeClient):
+    """Answers like FakeClient for any ids, sleeping a little per call and recording overlap."""
+
+    active = peak = 0
+    lock = threading.Lock()
+
+    def ask_json(self, messages, max_tokens, temperature=0.3, read_timeout=None):
+        cls = SlowClient
+        with cls.lock:
+            cls.active += 1
+            cls.peak = max(cls.peak, cls.active)
+        try:
+            time.sleep(0.05)
+            system, user = messages
+            self._post("u", {}, {})
+            self.prompts.append(user)
+            if system == sp.SYS_1:
+                vids = [i for i in MANY if f"video_id: {i}" in user]
+                return a1({i: [("Topic", "spreads incoming traffic across many servers")] for i in vids})
+            if system == sp.SYS_2:
+                return {"goal": "g", "order": [{"video_id": i, "reason": "r"} for i in MANY], "path_summary": "s"}
+            return {"areas": [], "suggestions": [], "off_goal": []}
+        finally:
+            with cls.lock:
+                cls.active -= 1
+
+
+@pytest.fixture
+def slow_engine(fake_engine, monkeypatch):
+    SlowClient.active = SlowClient.peak = 0
+    monkeypatch.setattr(sp, "_Client", SlowClient)
+    monkeypatch.setattr(
+        sp.ingest,
+        "get_transcript",
+        lambda url, **kw: {"segments": [{"start": 0.0, "text": "spreads incoming traffic across many servers"}]},
+    )
+    return SlowClient
+
+
+def test_profiler_batches_run_in_parallel_but_bounded(slow_engine):
+    out = sp.analyze("", _many_videos(), "gemini", SECRET, name="Systems")
+    assert out["usage"]["calls"] == 3 + 2  # ten videos in batches of four, sequencer, gaps
+    assert 2 <= slow_engine.peak <= sp.DEFAULT_PROFILE_WORKERS
+    assert set(out["usage"]["steps"]) >= {"transcripts", "profiling", "ordering", "gaps", "checking", "candidates"}
+    validate_result(out["result"], MANY)
+
+
+def test_groq_profiles_one_batch_at_a_time(slow_engine):
+    sp.analyze("Goal", _many_videos(), "groq", SECRET)
+    assert slow_engine.peak == 1
+
+
+def test_explicit_goal_asks_sequencer_and_gaps_together(slow_engine, monkeypatch):
+    seen = []
+    real = slow_engine.ask_json
+
+    def ask(self, messages, max_tokens, temperature=0.3, read_timeout=None):
+        if messages[0] in (sp.SYS_2, sp.SYS_3):
+            seen.append(slow_engine.active)
+        return real(self, messages, max_tokens, temperature, read_timeout)
+
+    monkeypatch.setattr(slow_engine, "ask_json", ask)
+    sp.analyze("Load balancing", _many_videos()[:2], "gemini", SECRET, name="Systems")
+    assert slow_engine.peak == 2  # one profiler batch, then the two agents side by side
+
+
+def test_profiles_and_results_are_cached(slow_engine, monkeypatch, tmp_path):
+    monkeypatch.setenv("LNA_CACHE_DIR", str(tmp_path))
+    first = sp.analyze("Goal A", _many_videos(), "gemini", SECRET, name="N")
+    assert first["usage"]["calls"] == 5 and first["usage"]["cached"] is False
+
+    again = sp.analyze("Goal A", _many_videos(), "gemini", SECRET, name="N")
+    assert again["usage"]["calls"] == 0 and again["usage"]["cached"] is True
+    assert again["result"] == first["result"]
+
+    other_goal = sp.analyze("Goal B", _many_videos(), "gemini", SECRET, name="N")
+    assert other_goal["usage"]["calls"] == 2  # profiles reused, only the sequencer and gap analyst run
+
+    other_model = sp.analyze("Goal A", _many_videos(), "gemini", SECRET, model="m2", name="N")
+    assert other_model["usage"]["calls"] == 5  # a different model never reuses cached answers
+    assert SECRET not in "".join(p.read_text() for p in tmp_path.rglob("*.json"))
+
+
+def test_no_cache_dir_means_no_caching(slow_engine, monkeypatch):
+    monkeypatch.delenv("LNA_CACHE_DIR", raising=False)
+    sp.analyze("Goal", _many_videos(), "gemini", SECRET)
+    assert sp.analyze("Goal", _many_videos(), "gemini", SECRET)["usage"]["calls"] == 5
+
+
+def test_transcripts_stop_once_youtube_blocks_us(monkeypatch):
+    monkeypatch.setattr(sp, "_blocked_until", 0.0)  # restored after the test, so later tests are not affected
+    calls = []
+
+    def blocked(url, **kw):
+        calls.append(url)
+        raise sp.ingest.IngestError("blocked", code="youtube_blocked")
+
+    monkeypatch.setattr(sp.ingest, "get_transcript", blocked)
+    videos = sp._clean_videos(_many_videos())
+    msgs = []
+    sp._fetch_excerpts(videos, lambda s, p, m: msgs.append(m))
+    assert len(calls) <= 4  # only the first wave of the pool; the rest are skipped
+    assert all(v["excerpt"] == "" for v in videos)
+    assert "titles" in msgs[-1]
+    assert sp._blocked_until > time.monotonic()  # the next run only waits briefly for cached transcripts
+
+
+def test_transcripts_have_a_time_budget(monkeypatch):
+    def slow(url, **kw):
+        if url.endswith("a" * 11):
+            time.sleep(1.0)
+        return {"segments": [{"start": 0.0, "text": "hello world again"}]}
+
+    monkeypatch.setattr(sp.ingest, "get_transcript", slow)
+    videos = sp._clean_videos(_many_videos()[:3])
+    t = time.monotonic()
+    sp._fetch_excerpts(videos, None, budget_sec=0.3)
+    assert time.monotonic() - t < 0.9
+    assert videos[0]["excerpt"] == "" and videos[1]["excerpt"] and videos[2]["excerpt"]
