@@ -13,7 +13,7 @@ AQspace turns YouTube lectures into hand-drawn "field notebook" study notes, as 
 
 ![AQspace demo: import a playlist, read the notes beside the video, ask the AI assistant, jump to the cited moment](docs/demo/aqspace-demo.gif)
 
-A real run of the app: import a YouTube playlist, open the notes for a lecture, ask the assistant a question about it, and follow its citation to the exact moment in the video. Then the dashboard and the Settings page where you add your own AI keys. [Watch the full-quality video (MP4)](docs/demo/aqspace-demo.mp4).
+A real run of the app: it opens on the dashboard, imports a YouTube playlist, opens the notes for a lecture, asks the assistant a question and follows its citation to the exact moment in the video, then shows the dashboard's progress panels and the Settings page for your own AI keys. [Watch the full-quality video (MP4)](docs/demo/aqspace-demo.mp4).
 
 In this recording the notes were already in the cache, so they appear at once. Notes for a new video usually take a few minutes.
 
