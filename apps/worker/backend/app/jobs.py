@@ -19,12 +19,18 @@ import json
 import logging
 import os
 import threading
+import time
 import traceback
 from collections.abc import Callable
+
+from notes_engine import timings
 
 from .helpers import format_duration, redact
 from .settings import CHUNK_RE, GENERIC_ERROR
 from .state import State
+
+# The smart-arrange stage names the engine reports; only these become metric names.
+SMART_STAGES = frozenset({"transcripts", "profiling", "ordering", "gaps", "checking", "candidates"})
 
 log = logging.getLogger("lna")
 
@@ -195,12 +201,13 @@ def run_note_job(
         # Step 1: transcript (0-25 %)
         # speech-to-text checkpoints live in output/_cache/<video_id>/ (not a job dir, so
         # cleanup_old_jobs keeps them and a restarted job for the same video resumes)
-        transcript = ingest.get_transcript(
-            url,
-            groq_key=groq_key,
-            progress=scaled_progress(state, job, 0, 25, "transcript"),
-            work_dir=str(state.output_dir / "_cache"),
-        )
+        with timings.timed("notes.transcript"):
+            transcript = ingest.get_transcript(
+                url,
+                groq_key=groq_key,
+                progress=scaled_progress(state, job, 0, 25, "transcript"),
+                work_dir=str(state.output_dir / "_cache"),
+            )
         meta = {
             "title": str(transcript.get("title") or "Untitled lecture"),
             "channel": str(transcript.get("channel") or ""),
@@ -214,15 +221,16 @@ def run_note_job(
         # per-video checkpoints (output/checkpoints/<video_id>/) let a retry resume finished chunks;
         # on_sections draws the finished pages to draft.html while the rest is still being written
         on_sections = draft_writer(state, job, job_dir, transcript, llm, pdf, secrets)
-        notes = llm.generate_notes(
-            transcript,
-            provider=provider,
-            api_key=api_key,
-            model=model,
-            progress=scaled_progress(state, job, 25, 85, "notes"),
-            checkpoint_dir=str(state.output_dir / "checkpoints"),
-            on_sections=on_sections,
-        )
+        with timings.timed("notes.write"):
+            notes = llm.generate_notes(
+                transcript,
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                progress=scaled_progress(state, job, 25, 85, "notes"),
+                checkpoint_dir=str(state.output_dir / "checkpoints"),
+                on_sections=on_sections,
+            )
         job_dir.mkdir(parents=True, exist_ok=True)
         (job_dir / "notes.json").write_text(json.dumps(notes, ensure_ascii=False, indent=2), encoding="utf-8")
         share_notes(state, notes, video_id, language)
@@ -238,7 +246,8 @@ def run_note_job(
         warnings: list[str] = []
         have_html = have_pdf = False
         try:
-            html = pdf.render_html(notes)
+            with timings.timed("notes.render_html"):
+                html = pdf.render_html(notes)
             (job_dir / "notes.html").write_text(html, encoding="utf-8")
             have_html = True
             state.update(job, pct=max(job["pct"], 92))
@@ -246,7 +255,8 @@ def run_note_job(
             log.error("render_html failed: %s\n%s", redact(e, secrets), redact(traceback.format_exc(), secrets))
             warnings.append("The on-screen preview could not be drawn.")
         try:
-            pdf.render_pdf(notes, str(job_dir / "notes.pdf"))
+            with timings.timed("notes.render_pdf"):
+                pdf.render_pdf(notes, str(job_dir / "notes.pdf"))
             have_pdf = (job_dir / "notes.pdf").is_file()
         except Exception as e:
             if PdfError and isinstance(e, PdfError):
@@ -376,8 +386,19 @@ def run_smart_job(
     job = state.smart_jobs[job_id]
     secrets = [api_key, groq_key]
 
+    # Each stage's duration is recorded as "smart.<stage>" when the next stage starts (or the job ends).
+    clock = {"stage": "transcripts", "t": time.perf_counter()}
+
+    def close_stage(next_stage: str | None, ok: bool = True) -> None:
+        now = time.perf_counter()
+        if next_stage != clock["stage"]:
+            timings.record(f"smart.{clock['stage']}", (now - clock["t"]) * 1000, ok)
+            clock["stage"], clock["t"] = next_stage, now
+
     def progress(stage, pct, message):
         try:
+            if str(stage) in SMART_STAGES:
+                close_stage(str(stage))
             fields = {"stage": str(stage)}
             if int(pct) > job.get("pct", 0):
                 fields["pct"] = max(0, min(99, int(pct)))  # 100 is reserved for "done"
@@ -411,7 +432,9 @@ def run_smart_job(
             extra = {}
         if "name" not in extra:  # an analyze without `name` takes the goal or the name as its goal
             goal = goal or name or ""
-        out = smart.analyze(goal, videos, provider, api_key, model, progress=progress, **extra)
+        with timings.timed("smart.total"):
+            out = smart.analyze(goal, videos, provider, api_key, model, progress=progress, **extra)
+        close_stage(None)
         state.update(
             job,
             status="done",

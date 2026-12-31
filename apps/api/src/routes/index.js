@@ -5,6 +5,7 @@
    Order matters:
      1. general rate limit
      2. /health                 (no login)
+        /metrics/web            (no login: anonymous speed numbers; /metrics/summary is local dev only)
         /auth/google/*, /auth/logout (AUTH_MODE=google), /auth/status   (no login)
      3. authenticate            (sets req.user; 401 code "auth_required" when signed out)
      4. /me
@@ -28,12 +29,14 @@ import { assistantRoutes } from "./assistant.js";
 import { migrationRoutes } from "./migration.js";
 import { youtubeImportRoutes } from "./youtube-import.js";
 import { quotaRoutes } from "./quota.js";
+import { metricsRoutes } from "./metrics.js";
+import { rateLimit } from "../middleware/rate-limit.js";
 
 /**
  * Builds the /api/v1 router.
  *
  * @param {object} deps  everything app.js built: db, repo, py (worker client), the notes, smart, ai, assistant and
- *        migration services, config, authenticate (middleware), google (null in AUTH_MODE=local), localUserId,
+ *        migration services, quota, metrics, config, authenticate (middleware), google (null in AUTH_MODE=local), localUserId,
  *        the two rate limiters, version
  * @returns {import("express").Router}
  */
@@ -47,6 +50,7 @@ export function createApiRouter({
   assistant,
   migration,
   quota,
+  metrics,
   config,
   authenticate,
   google,
@@ -59,6 +63,14 @@ export function createApiRouter({
 
   api.use(generalLimiter);
   api.use(healthRoutes({ db, py, version, commit: config.commit }));
+  api.use(
+    metricsRoutes({
+      metrics,
+      py,
+      limiter: rateLimit({ max: 60, windowMs: 60_000, trustCf: config.trustCfHeaders }),
+      devTools: config.devTools
+    })
+  );
   if (google) api.use(google.routes); // login / callback / logout need no user
   api.use(
     authStatusRoutes(

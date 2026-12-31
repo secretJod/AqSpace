@@ -7,6 +7,8 @@ Routes:
     POST /api/ask                                 answer a question from the user's own notes
                                                   -> 200 {answer, found, citations, used_notes}
     GET  /api/health                              {ok, version, commit, notesFormat, notesCache}
+    GET  /api/metrics                             latency per endpoint and work step (numbers only)
+                                                  -> 200 {uptime_sec, tracing, timings: {name: {count, errors, p50..}}}
     POST /api/jobs                                start a lecture -> notes job
                                                   -> 200 {cached:true, cache_key} | 202 {job_id, cache_key}
     GET  /api/jobs?cache_key=<hash>               the queued/running job for that cache key, or 404
@@ -138,6 +140,9 @@ def notes_page_csp(html: str) -> str:
     ).replace("frame-ancestors 'self'", "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*")
 
 
+STARTED_AT = time.monotonic()
+
+
 def register_routes(app: Flask, state: State) -> None:
     """Attach every route listed at the top of this file to ``app``; handlers share ``state``."""
 
@@ -159,6 +164,23 @@ def register_routes(app: Flask, state: State) -> None:
             commit=GIT_COMMIT,
             notesFormat=NOTES_FORMAT_VERSION,
             notesCache=cache.status() if cache is not None else "off",
+        )
+
+    @app.get("/api/metrics")
+    def metrics() -> Response:
+        """GET /api/metrics -> {uptime_sec, tracing, timings}.
+
+        Local-only like every worker route (security.py). ``timings`` comes from
+        ``notes_engine.timings.summary()``: fixed names, numbers only, nothing about users.
+        ``tracing`` says whether AI runs are also sent to LangSmith.
+        """
+        from notes_engine import timings
+        from notes_engine.ai import tracing
+
+        return jsonify(
+            uptime_sec=int(time.monotonic() - STARTED_AT),
+            tracing=tracing.enabled(),
+            timings=timings.summary(),
         )
 
     # ------------------------------------------------------------------------------------------

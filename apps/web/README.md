@@ -315,6 +315,13 @@ If the feature needs a new endpoint, that work happens in `apps/api` first; the 
 
 ## Behaviour worth knowing
 
+**Speed numbers.** `js/core/perf.js` (loaded first, before `boot.js`) records LCP, FCP, CLS, INP and TTFB, and
+features time their own moments with `var stop = AQ.perf.start("notes-ready"); ... stop();` (pass `false` to drop
+a failed attempt). The numbers go to `POST /api/v1/metrics/web` with `sendBeacon` when the tab is hidden: a fixed
+page label and numbers only, never an address, id or text. A new moment name must also be added to `WEB_METRICS` in
+`apps/api/src/routes/metrics.js`, or the server refuses the batch. See "Performance and monitoring" in
+docs/architecture.md.
+
 - **AI tab** (`js/features/ai/`): each question sends at most 20 notes (the worker's limit). With more, `assistant-logic.js`
   picks the most relevant by matching the question's words against lecture titles, section headings and glossary terms,
   and the answer says how many lectures were searched. Each note carries its `playlistId`, so the API returns citation

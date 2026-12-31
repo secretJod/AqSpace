@@ -382,6 +382,7 @@
 
   /* Save an unpacked notes file in IndexedDB and mark the video ready. A full disk still shows the shared copy. */
   function keep(id, e, env) {
+    if (e && e.stopTimer) e.stopTimer();
     var key = HASH_RE.test(String(env.cache_key || "")) ? env.cache_key : null;
     var rec = {
       videoId: id,
@@ -497,6 +498,8 @@
       .then(function (t) {
         var body = { language: LANG };
         if (t.provider) body.provider = t.provider;
+        // timed until keep() stores the notes, whether they were shared already or written now
+        e.stopTimer = AQ.perf ? AQ.perf.start("notes-ready") : null;
         return AQ.api.fetchRaw("POST", "/api/v1/notes/" + id, body, { headers: t.headers, timeout: 60000 });
       })
       .then(function (res) {

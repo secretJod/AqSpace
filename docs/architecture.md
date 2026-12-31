@@ -148,6 +148,36 @@ Settings come from environment variables; secrets only from `.env` files, which 
 The full lists, with defaults, are in the API README ("Environment variables") and the worker README
 ("Environment variables" and "Providers and fallback").
 
+## Performance and monitoring
+
+What is measured, and where to see it:
+
+| What | Where it is measured | Where to see it |
+|---|---|---|
+| Real visits: LCP, FCP, CLS, INP, TTFB per screen | `apps/web/js/core/perf.js` (PerformanceObserver) | `GET /api/v1/metrics/summary` |
+| App moments: dashboard rendered, playlist import fetch, notes ready, AI answer, Smart arrange | `AQ.perf.start(name)` in the feature files | same |
+| API latency per route (count, error rate, p50/p75/p95/p99) | `apps/api/src/middleware/server-timing.js` | same (`api`, `apiSinceStart`) |
+| Time in SQLite and in the worker per request | `Server-Timing: total, db, worker` header on every response | browser dev tools, Network tab, Timing |
+| Worker endpoints and work steps (notes transcript / write / render, smart arrange stages, every AI call, embeddings, speech-to-text) | `apps/worker/notes_engine/timings.py` | worker `GET /api/metrics` (also inside the summary as `worker`) |
+| AI calls: prompts, latency, tokens, cost, errors | `apps/worker/notes_engine/ai/tracing.py` | LangSmith project `aqspace` |
+
+Browser numbers are anonymous: a fixed page label and numbers for fixed metric names, sent with `sendBeacon` to
+`POST /api/v1/metrics/web` (no login, rate limited, 4 KB, allowlisted names only). The API stores browser and API
+numbers as hourly histograms in the `perf_histogram` table (kept 8 days). The summary is a developer tool: it
+answers only on the local machine with `AQ_DEV_TOOLS` on, and never through the tunnel.
+
+**LangSmith.** Set `LANGSMITH_API_KEY` and `LANGSMITH_TRACING=true` in `apps/worker/backend/.env` (locally, and on
+the deployed machine through the deployment's env file) and restart the worker. Runs appear in the project
+`aqspace` (or `LANGSMITH_PROJECT`).
+
+**Speed test.** With the app running, run `npm run perf` at the repo root. It loads the playlists, dashboard, AI
+and Settings screens 5 times each in headless Chrome (`PERF_RUNS`, `PERF_PAGES`, `PERF_URL` change that), times
+the non-AI API routes, prints p50 / p95 and exits with code 1 when a p95 is over budget:
+
+| Budget (p95) | LCP | FCP | CLS | INP | TTFB | API, non-AI routes |
+|---|---|---|---|---|---|---|
+| Limit | 2.5 s | 1.8 s | 0.1 | 200 ms | 800 ms | 300 ms |
+
 ## Where to read next
 
 - [Adding a feature](adding-a-feature.md): how a change travels through the three apps.

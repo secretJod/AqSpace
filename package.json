@@ -14,6 +14,7 @@
     "format:check": "npm run format:check:api && npm run format:check:worker && npm run format:check:web",
     "format:check:api": "npm --prefix apps/api run format:check",
     "format:check:worker": "scripts/worker-check.sh format-check",
-    "format:check:web": "npm --prefix apps/web run format:check"
+    "format:check:web": "npm --prefix apps/web run format:check",
+    "perf": "npm --prefix scripts/perf install --silent --no-audit --no-fund && npm --prefix scripts/perf run --silent perf"
   }
 }
