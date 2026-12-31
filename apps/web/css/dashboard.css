@@ -711,15 +711,6 @@
   .dash-hours__ticks {
     margin: 2px -6% 0;
   }
-  /* Help tips open towards the left so they never run past the screen edge. */
-  .dash-panel .n-help__tip,
-  .dash-panel .n-help:hover .n-help__tip,
-  .dash-panel .n-help__btn:focus-visible + .n-help__tip {
-    left: auto;
-    right: -8px;
-    max-width: min(240px, 70vw);
-    transform: none;
-  }
 }
 
 /* ===== 13. reduced motion ===== */

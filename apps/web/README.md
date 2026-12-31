@@ -61,6 +61,8 @@ js/
     api.js            AQ.api     talks to apps/api: request(), AI key headers, notes files, health
   ui/                 widgets that are not tied to one feature
     dialog.js         AQ.dialog  the one accessible modal (focus trap, Esc, confirm)
+    card-info-texts.js AQ.cardInfoTexts  the plain "what is this?" text of every card (edit copy here)
+    card-info.js      AQ.cardInfo  shows that text on hover, keyboard focus or a tap on a card's "?"
     water-button.js   AQ.water   the springy primary button ("New playlist", "Smart arrange")
     click-spark.js    AQ.clickspark  the spark burst on every click
     switch.js         Enter key for on/off switches (checkboxes with role="switch")
