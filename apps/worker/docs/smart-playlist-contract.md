@@ -53,7 +53,7 @@ Result (only when status = done):
 Rules the code (not the model) enforces: every playlist video appears exactly once in `order` or `unplaced`;
 a "covered" area must cite real playlist videos (else downgraded to "missing"); topic evidence quotes must exist in the transcript excerpt or be
 exactly one heading or glossary term of the video's finished notes (unsupported topics are dropped); candidates are real YouTube search results, 120-1500 s long, not already in the playlist.
-`Usage`: `{"calls": n, "total_tokens": n, "wall_seconds": x, "api_seconds": x, "waiting_seconds": x}` (burn ledger, per run).
+`Usage`: `{"calls": n, "total_tokens": n, "wall_seconds": x, "api_seconds": x, "waiting_seconds": x, "cached": bool, "steps": {"transcripts": x, "profiling": x, ...}}` (burn ledger, per run; `cached` and `steps` are optional: `cached` is true when the whole result came from the result cache, `steps` holds the wall seconds of each step).
 Jobs live in memory (like notes jobs); finished jobs are pruned like the existing ones.
 
 ## 2. API (port 5180): base `/api/v1`, user = `req.user`, playlist = slug `:id`

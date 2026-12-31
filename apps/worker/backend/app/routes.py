@@ -291,7 +291,11 @@ def register_routes(app: Flask, state: State) -> None:
         # no key at all is only an error once there is something to ask the model about
         api_key = api_key or server_key(provider)
         try:
-            result = assistant.answer_question(question, provider, api_key, model, jobs, state.output_dir, notes=inline)
+            # ranking by meaning needs a Gemini key: the user's own when they ask with Gemini, else the server's
+            embed_key = api_key if provider == "gemini" else server_key("gemini")
+            result = assistant.answer_question(
+                question, provider, api_key, model, jobs, state.output_dir, notes=inline, embed_key=embed_key
+            )
         except assistant.AskError as e:
             log.info("ask (%s): failed, kind=%s", provider, e.kind)
             return jsonify(error=redact(str(e), (api_key,))[:300], kind=e.kind), 422

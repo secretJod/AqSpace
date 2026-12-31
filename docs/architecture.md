@@ -87,6 +87,16 @@ asynchronous job (`POST /api/smart` and `GET /api/smart/<id>` on the worker). Th
 `smart_runs`, keyed by a fingerprint of the goal and the video ids, so the same request is answered from the
 database. The contract is in [smart-playlist-contract.md](../apps/worker/docs/smart-playlist-contract.md).
 
+**Asking the notes.** The assistant (`POST /api/v1/ai/ask`, worker `POST /api/ask`) gets the user's notes inline,
+splits them into passages and ranks them with hybrid retrieval: BM25 keyword scores fused with Gemini embedding
+similarity (`gemini-embedding-001`) by weighted reciprocal rank fusion. Passage vectors are cached in the worker's
+cache folder; without a Gemini key, or when embedding fails, ranking falls back to BM25. The best passages go to the
+model with a grounded prompt, and its citations link back to the lecture timestamps.
+
+**Monitoring AI calls.** When `LANGSMITH_API_KEY` and `LANGSMITH_TRACING=true` are set on the worker, every model
+call (notes, map-reduce slices, smart arrange, assistant retrieval, embeddings and answers) is traced to LangSmith
+with provider, model, task, token counts and latency. Keys are scrubbed; without the variables nothing is sent.
+
 **Sign-in.** With `AUTH_MODE=local` (the default) every request is one built-in user. With `AUTH_MODE=google` the
 API runs the OAuth authorization-code flow (`/api/v1/auth/google/login` and `/callback`), checks the id token, and
 creates a server-side session. Any `/api/v1` call without a valid session answers 401 `auth_required`, and the web

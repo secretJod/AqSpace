@@ -1,0 +1,217 @@
+[
+ {
+  "q": "what does a neuron hold",
+  "notes": "neural-networks",
+  "expect": [
+   "neurons and layers architecture",
+   "Glossary"
+  ]
+ },
+ {
+  "q": "how big is each handwritten digit image",
+  "notes": "neural-networks",
+  "expect": [
+   "the digit recognition problem",
+   "neurons and layers architecture"
+  ]
+ },
+ {
+  "q": "why squash the weighted sum into the range zero to one",
+  "notes": "neural-networks",
+  "expect": [
+   "weights, biases, and the sigmoid function"
+  ]
+ },
+ {
+  "q": "what decides how high the sum must be before a neuron lights up",
+  "notes": "neural-networks",
+  "expect": [
+   "weights, biases, and the sigmoid function",
+   "Glossary"
+  ]
+ },
+ {
+  "q": "how can a whole layer's computation be written compactly",
+  "notes": "neural-networks",
+  "expect": [
+   "compact linear algebra notation"
+  ]
+ },
+ {
+  "q": "what replaced the sigmoid in modern networks",
+  "notes": "neural-networks",
+  "expect": [
+   "networks as functions and the shift to ReLU"
+  ]
+ },
+ {
+  "q": "how many knobs does the network have to tune in total",
+  "notes": "neural-networks",
+  "expect": [
+   "networks as functions and the shift to ReLU"
+  ]
+ },
+ {
+  "q": "how do loops and strokes help recognise a nine",
+  "notes": "neural-networks",
+  "expect": [
+   "layers of abstraction"
+  ]
+ },
+ {
+  "q": "how are the previous layer's values combined for the next neuron",
+  "notes": "neural-networks",
+  "expect": [
+   "weights and weighted sums",
+   "weights, biases, and the sigmoid function"
+  ]
+ },
+ {
+  "q": "what do the green and red colours in the picture of a neuron's connections mean",
+  "notes": "neural-networks",
+  "expect": [
+   "weights, biases, and the sigmoid function"
+  ]
+ },
+ {
+  "q": "what do the ten neurons at the end stand for",
+  "notes": "neural-networks",
+  "expect": [
+   "neurons and layers architecture"
+  ]
+ },
+ {
+  "q": "why is it so hard to write a program that reads handwriting",
+  "notes": "neural-networks",
+  "expect": [
+   "the digit recognition problem"
+  ]
+ },
+ {
+  "q": "why were older sequence models slow to train",
+  "notes": "transformers",
+  "expect": [
+   "the big picture",
+   "a short history"
+  ]
+ },
+ {
+  "q": "how is text broken into pieces the model can read",
+  "notes": "transformers",
+  "expect": [
+   "tokens & embeddings",
+   "Glossary"
+  ]
+ },
+ {
+  "q": "why divide the dot products by the square root of the dimension",
+  "notes": "transformers",
+  "expect": [
+   "self-attention, step by step"
+  ]
+ },
+ {
+  "q": "why run several attention patterns side by side",
+  "notes": "transformers",
+  "expect": [
+   "multi-head attention"
+  ]
+ },
+ {
+  "q": "how does the model know the order of the words",
+  "notes": "transformers",
+  "expect": [
+   "positional encoding"
+  ]
+ },
+ {
+  "q": "what keeps very deep stacks trainable",
+  "notes": "transformers",
+  "expect": [
+   "the Transformer block"
+  ]
+ },
+ {
+  "q": "what is the model actually trained to do",
+  "notes": "transformers",
+  "expect": [
+   "training & the loss loop",
+   "the whole picture, recapped"
+  ]
+ },
+ {
+  "q": "which kind of model is best for generating text",
+  "notes": "transformers",
+  "expect": [
+   "model families & scaling"
+  ]
+ },
+ {
+  "q": "when did attention first appear in translation",
+  "notes": "transformers",
+  "expect": [
+   "a short history"
+  ]
+ },
+ {
+  "q": "what does a single head look for versus what it passes on",
+  "notes": "transformers",
+  "expect": [
+   "self-attention, step by step",
+   "Glossary"
+  ]
+ },
+ {
+  "q": "how much does memory grow with longer contexts",
+  "notes": "transformers",
+  "expect": [
+   "training & the loss loop"
+  ]
+ },
+ {
+  "q": "what makes words with similar meanings end up near each other",
+  "notes": "transformers",
+  "expect": [
+   "tokens & embeddings",
+   "Glossary"
+  ]
+ },
+ {
+  "q": "how do you stop the model from peeking at words that come later",
+  "notes": "transformers",
+  "expect": [
+   "training & the loss loop",
+   "the whole picture, recapped"
+  ]
+ },
+ {
+  "q": "what trick lets gradients skip straight through a block",
+  "notes": "transformers",
+  "expect": [
+   "the Transformer block",
+   "Glossary"
+  ]
+ },
+ {
+  "q": "how does the network go from raw pixels to whole shapes",
+  "notes": "neural-networks",
+  "expect": [
+   "layers of abstraction"
+  ]
+ },
+ {
+  "q": "what is the recipe for cooking risotto",
+  "notes": "all",
+  "expect": []
+ },
+ {
+  "q": "who won the football world cup in 2018",
+  "notes": "all",
+  "expect": []
+ },
+ {
+  "q": "how do I file my income taxes",
+  "notes": "all",
+  "expect": []
+ }
+]

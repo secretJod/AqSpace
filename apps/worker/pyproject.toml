@@ -26,7 +26,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-web = ["flask>=3.0", "flask-cors>=4.0", "python-dotenv>=1.0", "huggingface_hub>=0.24"]
+# langsmith: optional tracing of AI calls, active only when LANGSMITH_API_KEY is set
+web = ["flask>=3.0", "flask-cors>=4.0", "python-dotenv>=1.0", "huggingface_hub>=0.24", "langsmith>=0.3"]
 dev = ["pytest>=8", "ruff>=0.6"]
 # Local speech-to-text for videos without captions (CPU int8). The model downloads on first use
 # into <repo>/.tools/whisper-models; imageio-ffmpeg ships a static ffmpeg into the venv.

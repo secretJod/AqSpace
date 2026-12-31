@@ -45,7 +45,10 @@
     el = u.el,
     icon = u.icon;
 
-  var POLL_MS = 1500,
+  // Polling starts quick (a cached answer is back in about a second) and slows down for long runs.
+  var POLL_FAST_MS = 700,
+    POLL_MS = 1500,
+    POLL_SLOW_MS = 3000,
     POLL_MAX_MS = 10 * 60 * 1000,
     FAIL_MAX = 3;
   var MIN_VIDEOS = 2,
@@ -104,6 +107,7 @@
         state: "none",
         pct: 0,
         stage: "",
+        message: "",
         error: "",
         result: null,
         usage: null,
@@ -215,6 +219,7 @@
     r.state = st;
     r.pct = Math.max(0, Math.min(100, Math.round(+j.pct) || 0));
     r.stage = str(j.stage, 20);
+    r.message = st === "queued" || st === "running" ? str(j.message, 160) : "";
     r.error = str(j.error, 240);
     r.current = j.current !== false;
     r.generatedAt = str(j.generatedAt, 40);
@@ -248,8 +253,13 @@
       function () {
         tick(r);
       },
-      first == null ? POLL_MS : first
+      first == null ? pollDelay(r) : first
     );
+  }
+  /** Time until the next poll: quick for the first seconds, slower once the run has gone on for a minute. */
+  function pollDelay(r) {
+    var age = Date.now() - r.pollStart;
+    return age < 10000 ? POLL_FAST_MS : age < 60000 ? POLL_MS : POLL_SLOW_MS;
   }
   function wanted(r) {
     // is the user still looking at this playlist?
@@ -293,7 +303,7 @@
             paintViews(r);
             r.timer = setTimeout(function () {
               tick(r);
-            }, POLL_MS);
+            }, pollDelay(r));
             return;
           }
           if (r.state === "none" && Date.now() - r.pollStart < 15000) {
@@ -1380,7 +1390,9 @@
     });
     card.appendChild(sk);
     function paint() {
-      var text = (STAGES[r.stage] || (r.state === "queued" ? STAGES.queued : "Working")) + "...";
+      // The server's own line says what is happening right now ("Reading 10 lectures (4/10)..."); the stage
+      // name is the fallback for older servers that send no message.
+      var text = r.message || (STAGES[r.stage] || (r.state === "queued" ? STAGES.queued : "Working")) + "...";
       if (line.textContent !== text) line.textContent = text;
       var pct = r.posting ? 2 : Math.max(r.pct, 3);
       fill.style.width = pct + "%";

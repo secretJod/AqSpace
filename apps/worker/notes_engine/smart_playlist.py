@@ -28,6 +28,11 @@ The API key is only handled by ``llm._Client`` (header only, scrubbed from error
 How it fits: reuses ``llm._Client`` (HTTP, retries, JSON repair) and ``ingest.get_transcript``;
 ``backend/app/server.py`` calls ``analyze``.  Contract: ``docs/smart-playlist-contract.md``.
 
+Speed: profiler batches run in parallel (bounded, so a free-tier rate limit is still respected), the Sequencer
+and the Gap analyst run side by side when the learner set the goal, each video's profile is cached by its prompt
+(so a re-run with another goal skips the Profiler), and a whole result is cached for a few hours by its inputs.
+Both caches live in ``cache.py`` (off unless ``LNA_CACHE_DIR`` is set). Every step is a traced child run.
+
 Read next: ``verify()`` (the plain-code checks) and then ``analyze()`` at the bottom.
 """
 
@@ -36,11 +41,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 
+from . import cache as disk_cache
 from . import ingest
+from .ai import tracing
 from .ai.key_safety import clean_api_key
 from .llm import PROVIDERS, LLMError, _BadJSON, _Client, _OutputTruncated
 
@@ -58,6 +66,15 @@ CANDIDATES_PER_TOPIC = 2
 MIN_CANDIDATE_SEC, MAX_CANDIDATE_SEC = 120, 1500
 LEVELS = ("beginner", "intermediate", "advanced")
 KINDS = ("overview", "deep-dive", "practice")
+PROFILE_WORKERS = {"groq": 1}  # Groq's token-per-minute limit makes parallel profiler calls just wait
+DEFAULT_PROFILE_WORKERS = 3  # the Gemini pacer still caps requests per minute across these threads
+PROFILE_CACHE_DAYS = 30  # a profile depends only on the video's transcript excerpt and the prompt
+TRANSCRIPT_BUDGET_SEC = 30  # after this, videos still being read are judged from their title (fail fast)
+BLOCKED_BUDGET_SEC = 3  # while YouTube is known to block us, only cached transcripts (milliseconds) are waited for
+BLOCKED_MEMORY_SEC = 10 * 60  # how long a "YouTube is blocking this server" answer is remembered
+SMART_READ_TIMEOUT = 45  # seconds per model call: Smart arrange replies are small, a stuck call is retried sooner
+RESULT_CACHE_SEC = 6 * 3600  # the same playlist and goal again within a few hours: answer at once
+CACHE_VERSION = 1  # bump when the cached profile or result shape changes
 
 # ---------------------------------------------------------------------------
 # 1. Prompts
@@ -236,6 +253,9 @@ def _clean_videos(videos: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------------------
 # 3. Transcripts
 # ---------------------------------------------------------------------------
+_blocked_until = 0.0  # time.monotonic() until which YouTube is assumed to block transcript requests
+
+
 def _fetch_excerpts(
     videos: list[dict],
     progress: Progress | None,
@@ -243,35 +263,66 @@ def _fetch_excerpts(
     groq_key: str | None = None,
     work_dir: str | None = None,
     notes_for: Callable[[str], dict | None] | None = None,
+    budget_sec: float | None = None,
 ) -> None:
     """Adds `excerpt` ("" when no transcript could be fetched) and `notes_terms` to every video.
 
     The one transcript path is ``ingest.get_transcript``: its 30-day disk cache, the captions API / yt-dlp fallbacks
     and the Whisper speech-to-text path (Groq with ``groq_key``, or local Whisper) with checkpoints in ``work_dir``.
     A video's `windows` (default 3) sets how much of its transcript is sampled. ``notes_for(video_id)`` returns
-    that video's finished notes or None; a failing lookup only means no notes."""
-    done = 0
+    that video's finished notes or None; a failing lookup only means no notes.
+
+    Fails fast: once YouTube reports that it is blocking this server, the remaining videos are not tried, and
+    after ``budget_sec`` (default ``TRANSCRIPT_BUDGET_SEC``, or ``BLOCKED_BUDGET_SEC`` for a few minutes after a
+    block) the videos still being read are judged from their
+    title. Fetches that are still running keep going in the background and fill the transcript cache for next time.
+    """
+    global _blocked_until
+    if budget_sec is not None:
+        budget = budget_sec
+    elif time.monotonic() < _blocked_until:
+        budget = BLOCKED_BUDGET_SEC  # a block was seen minutes ago: do not wait for YouTube again
+    else:
+        budget = TRANSCRIPT_BUDGET_SEC
+    found: dict[str, tuple[str, list[str]]] = {}
+    lock = threading.Lock()
+    blocked = threading.Event()
 
     def one(v: dict) -> None:
-        nonlocal done
+        excerpt = ""
+        if not blocked.is_set():
+            try:
+                t = ingest.get_transcript(
+                    f"https://www.youtube.com/watch?v={v['id']}", groq_key=groq_key, work_dir=work_dir
+                )
+                excerpt = _excerpt(t["segments"], v.get("windows", MIN_WINDOWS))
+            except Exception as e:  # noqa: BLE001 - IngestError or anything odd: this video is analysed from its title
+                if getattr(e, "code", "") == "youtube_blocked":
+                    blocked.set()
         try:
-            t = ingest.get_transcript(
-                f"https://www.youtube.com/watch?v={v['id']}", groq_key=groq_key, work_dir=work_dir
-            )
-            v["excerpt"] = _excerpt(t["segments"], v.get("windows", MIN_WINDOWS))
-        except Exception:  # noqa: BLE001 - IngestError or anything odd: this video is analysed from its title
-            v["excerpt"] = ""
-        try:
-            v["notes_terms"] = _notes_terms(notes_for(v["id"])) if notes_for else []
+            terms = _notes_terms(notes_for(v["id"])) if notes_for else []
         except Exception:  # noqa: BLE001 - notes are optional evidence
-            v["notes_terms"] = []
-        done += 1
+            terms = []
+        with lock:
+            found[v["id"]] = (excerpt, terms)
+            done = len(found)
         _report(
-            progress, "transcripts", 2 + int(23 * done / len(videos)), f"Reading transcripts ({done}/{len(videos)})..."
+            progress,
+            "transcripts",
+            2 + int(23 * done / len(videos)),
+            f"Reading {len(videos)} lectures ({done}/{len(videos)})...",
         )
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(one, videos))
+    pool = ThreadPoolExecutor(max_workers=4)
+    futures = [pool.submit(one, v) for v in videos]
+    wait(futures, timeout=budget)
+    pool.shutdown(wait=False, cancel_futures=True)
+    with lock:
+        for v in videos:
+            v["excerpt"], v["notes_terms"] = found.get(v["id"], ("", []))
+    if blocked.is_set():
+        _blocked_until = time.monotonic() + BLOCKED_MEMORY_SEC
+        _report(progress, "transcripts", 25, "YouTube is not giving out transcripts right now, using the titles...")
 
 
 # ---------------------------------------------------------------------------
@@ -322,13 +373,60 @@ def _ask_profiles(client: _Client, vids: list[dict]) -> list[dict]:
     msgs = (SYS_1, USER_1.format(videos="\n\n".join(_video_block(v) for v in vids)))
     budget = sum(max(1000, 120 * _max_topics(v) + 400) for v in vids) + 1200
     try:
-        out = client.ask_json(msgs, max_tokens=budget, temperature=0.1)
+        out = client.ask_json(msgs, max_tokens=budget, temperature=0.1, read_timeout=SMART_READ_TIMEOUT)
     except (_OutputTruncated, _BadJSON):
         if len(vids) == 1:
             return []  # this video gets an empty profile; verify() says so
         mid = len(vids) // 2  # too much for one reply: half the videos per call
         return _ask_profiles(client, vids[:mid]) + _ask_profiles(client, vids[mid:])
     return _rows(out.get("profiles") if isinstance(out, dict) else out)
+
+
+def _profile_key(provider: str, model: str, v: dict) -> str:
+    """Cache key of one video's profile: the exact prompt block, the prompt and the model (never the API key)."""
+    return disk_cache.make_key("smart_profile", CACHE_VERSION, provider, model, SYS_1, USER_1, _video_block(v))
+
+
+def _profile_all(client: _Client, videos: list[dict], progress: Progress | None) -> list[dict]:
+    """Profiles of every video: cached ones first, the rest in batches run on a small thread pool.
+
+    Batches are independent, so they run in parallel (``PROFILE_WORKERS``); the client's pacer keeps the
+    provider's per-minute limits. Each fresh profile is cached under its own video's key."""
+    provider, model = client.provider, client.model
+    keys = {v["id"]: _profile_key(provider, model, v) for v in videos}
+    cached: dict[str, dict] = {}
+    for v in videos:
+        hit = disk_cache.get("smart_profile", keys[v["id"]], max_age_sec=PROFILE_CACHE_DAYS * 86400)
+        if isinstance(hit, dict) and hit.get("video_id") == v["id"]:
+            cached[v["id"]] = hit
+    todo = [v for v in videos if v["id"] not in cached]
+    batch = 2 if provider == "groq" else 4  # Groq free tier: ~8k tokens per minute, keep calls small
+    batches = [todo[i : i + batch] for i in range(0, len(todo), batch)]
+    n, done, lock = len(videos), len(cached), threading.Lock()
+    _report(progress, "profiling", 25 + int(30 * done / n), f"Understanding the lectures ({done}/{n})...")
+
+    def one(vids: list[dict]) -> list[dict]:
+        nonlocal done
+        rows = _ask_profiles(client, vids)
+        mine = {v["id"] for v in vids}
+        for row in rows:
+            if row.get("video_id") in mine:
+                disk_cache.put("smart_profile", keys[row["video_id"]], row)
+        with lock:
+            done += len(vids)
+            _report(progress, "profiling", 25 + int(30 * done / n), f"Understanding the lectures ({done}/{n})...")
+        return rows
+
+    workers = min(len(batches), PROFILE_WORKERS.get(provider, DEFAULT_PROFILE_WORKERS)) or 1
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        fresh = [row for rows in pool.map(one, batches) for row in rows]
+    return [cached[v["id"]] for v in videos if v["id"] in cached] + fresh
+
+
+def _result_key(provider: str, model: str, explicit: str, name: str, videos: list[dict]) -> str:
+    """Cache key of a whole run: provider, model, goal, name and each video's id, title, length and notes terms."""
+    vids = [(v["id"], v["title"], v["channel"], v["duration_sec"], v.get("notes_terms") or []) for v in videos]
+    return disk_cache.make_key("smart_result", CACHE_VERSION, provider, model, explicit, name, vids, SYS_2, SYS_3)
 
 
 def _grounded_profiles(inputs: dict, agent1: dict) -> tuple[dict, dict]:
@@ -576,25 +674,83 @@ class _Meter:
     def __init__(self, client: _Client):
         self.calls = self.tokens = 0
         self.api_seconds = 0.0
+        self._lock = threading.Lock()  # profiler batches call the client from several threads
         real_post = client._post
 
         # Forward every argument untouched, so the meter keeps working when the client's request signature changes.
         def metered_post(*args, **kwargs):
             t = time.time()
             data = real_post(*args, **kwargs)
-            self.api_seconds += time.time() - t
-            self.calls += 1
             u, g = data.get("usage") or {}, data.get("usageMetadata") or {}
-            self.tokens += int(u.get("total_tokens") or g.get("totalTokenCount") or 0)
+            with self._lock:
+                self.api_seconds += time.time() - t
+                self.calls += 1
+                self.tokens += int(u.get("total_tokens") or g.get("totalTokenCount") or 0)
             return data
 
         client._post = metered_post
+
+
+class _Step:
+    """One Smart arrange step: a traced child run plus its wall time in ``steps[name]`` (seconds)."""
+
+    def __init__(self, name: str, steps: dict, inputs: dict, keys: tuple[str, ...], parent: object = None):
+        self.name, self.steps, self.inputs, self.keys, self.parent = name, steps, inputs, keys, parent
+
+    def __enter__(self) -> _Step:
+        self.t = time.monotonic()
+        self.cm = tracing.span(f"smart_arrange.{self.name}", inputs=self.inputs, keys=self.keys, parent=self.parent)
+        self.run = self.cm.__enter__()
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        took = time.monotonic() - self.t
+        self.steps[self.name] = self.steps.get(self.name, 0.0) + took
+        self.run.add_metadata(step=self.name, seconds=round(took, 3))
+        self.cm.__exit__(*exc)
+        return False
 
 
 # ---------------------------------------------------------------------------
 # 8. Public API
 # ---------------------------------------------------------------------------
 def analyze(
+    goal: str,
+    videos: list[dict],
+    provider: str,
+    api_key: str,
+    model: str | None = None,
+    progress: Progress | None = None,
+    *,
+    name: str | None = None,
+    groq_key: str | None = None,
+    work_dir: str | None = None,
+    notes_for: Callable[[str], dict | None] | None = None,
+) -> dict:
+    """Arrange a playlist (see ``_analyze``); one traced parent run when LangSmith is on."""
+    with tracing.span(
+        "smart_arrange",
+        inputs={"goal": goal, "name": name, "videos": videos},
+        metadata={"provider": provider, "model": model, "task": "smart_arrange"},
+        keys=(api_key or "", groq_key or ""),
+    ) as run:
+        out = _analyze(
+            goal,
+            videos,
+            provider,
+            api_key,
+            model,
+            progress,
+            name=name,
+            groq_key=groq_key,
+            work_dir=work_dir,
+            notes_for=notes_for,
+        )
+        run.end(out)
+        return out
+
+
+def _analyze(
     goal: str,
     videos: list[dict],
     provider: str,
@@ -614,7 +770,8 @@ def analyze(
     inferred. ``notes_for(video_id)`` returns a video's finished notes or None; their headings become evidence.
 
     Raises LLMError (user-safe message) on failure. Usage `wall_seconds` is the whole run, `api_seconds` the time spent
-    inside the provider's API, `waiting_seconds` the rest (transcripts, rate-limit pacing, searches).
+    inside the provider's API, `waiting_seconds` the rest (transcripts, rate-limit pacing, searches), `steps` the wall seconds of each
+    step and `cached` whether the whole result came from the result cache.
     `groq_key` enables Groq Whisper for videos without captions (default: $GROQ_API_KEY, or `api_key` when the
     provider is groq); `work_dir` is ingest's speech-to-text checkpoint dir (default: ingest's own default).
     """
@@ -638,31 +795,48 @@ def analyze(
 
     t0 = time.time()
     client = _Client(provider, key, model)
+    client.task = "smart_arrange"
+    client.trace_parent = tracing.current_parent()
     meter = _Meter(client)
+    steps: dict[str, float] = {}
+
+    def step(name: str, **inputs):
+        """A traced child run for one step; its wall time also goes into ``usage.steps``."""
+        return _Step(name, steps, inputs, (key, groq_key or ""), client.trace_parent)
+
     try:
-        _report(progress, "transcripts", 2, "Reading transcripts...")
+        n = len(videos)
+        _report(progress, "transcripts", 2, f"Reading {n} lectures...")
         stt_key = (
             groq_key or os.environ.get("GROQ_API_KEY") or (key if provider == "groq" else "") or ""
         ).strip() or None
-        _fetch_excerpts(videos, progress, groq_key=stt_key, work_dir=work_dir, notes_for=notes_for)
+        with step("transcripts", videos=n):
+            _fetch_excerpts(videos, progress, groq_key=stt_key, work_dir=work_dir, notes_for=notes_for)
         inputs = {"goal": explicit or name, "playlist_name": name, "videos": videos}
 
-        batch = 2 if provider == "groq" else 4  # Groq free tier: ~8k tokens per minute, keep calls small
-        profiles: list[dict] = []
-        for i in range(0, len(videos), batch):
-            _report(
-                progress,
-                "profiling",
-                25 + int(30 * i / len(videos)),
-                f"Understanding what each video teaches ({min(i + batch, len(videos))}/{len(videos)})...",
-            )
-            profiles += _ask_profiles(client, videos[i : i + batch])
+        rkey = _result_key(provider, model, explicit, name, videos)
+        hit = disk_cache.get("smart_result", rkey, max_age_sec=RESULT_CACHE_SEC)
+        if isinstance(hit, dict) and isinstance(hit.get("result"), dict):
+            _report(progress, "candidates", 99, "Done (same playlist and goal as a recent run).")
+            wall = time.time() - t0
+            usage = {
+                "calls": 0,
+                "total_tokens": 0,
+                "wall_seconds": round(wall, 1),
+                "api_seconds": 0.0,
+                "waiting_seconds": round(wall, 1),
+                "cached": True,
+                "steps": {k: round(v, 2) for k, v in steps.items()},
+            }
+            return {"result": hit["result"], "usage": usage}
+
+        with step("profiling", videos=n):
+            profiles = _profile_all(client, videos, progress)
         a1 = {"profiles": profiles}
         grounded, _stats = _grounded_profiles(inputs, a1)
         compact = _compact_profiles(inputs, grounded)
 
-        n = len(videos)
-        _report(progress, "ordering", 56, "Finding the best watch order...")
+        _report(progress, "ordering", 56, "Ordering the lectures...")
         if explicit:
             goal_line = f'Goal (set by the learner): "{explicit}"'
         else:
@@ -671,21 +845,48 @@ def analyze(
                 "Infer the goal from what the videos actually teach; if the name conflicts with the content, "
                 "trust the content."
             )
-        a2 = client.ask_json(
-            (SYS_2, USER_2.format(goal_line=goal_line, profiles=compact)),
-            max_tokens=3500 if provider == "groq" else 2500 + 150 * n,
-            temperature=0.1,
-        )
-        a2 = a2 if isinstance(a2, dict) else {}
-        goal, source = choose_goal(explicit, name, a2.get("goal"), videos)
+
+        def ask_order() -> dict:
+            with step("ordering"):
+                out = client.ask_json(
+                    (SYS_2, USER_2.format(goal_line=goal_line, profiles=compact)),
+                    max_tokens=3500 if provider == "groq" else 2500 + 150 * n,
+                    temperature=0.1,
+                    read_timeout=SMART_READ_TIMEOUT,
+                )
+            return out if isinstance(out, dict) else {}
+
+        def ask_gaps(goal: str) -> dict:
+            with step("gaps"):
+                out = client.ask_json(
+                    (SYS_3, USER_3.format(goal=goal, profiles=compact)),
+                    max_tokens=3500,
+                    temperature=0.1,
+                    read_timeout=SMART_READ_TIMEOUT,
+                )
+            return out if isinstance(out, dict) else {}
+
+        if explicit and provider != "groq":
+            # The goal is known, so the Gap analyst does not need the Sequencer's answer: ask both at once.
+            _report(progress, "gaps", 60, "Ordering the lectures and finding gaps...")
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f2, f3 = pool.submit(ask_order), pool.submit(ask_gaps, explicit)
+                a2, a3 = f2.result(), f3.result()
+            goal, source = choose_goal(explicit, name, a2.get("goal"), videos)
+        else:
+            a2 = ask_order()
+            goal, source = choose_goal(explicit, name, a2.get("goal"), videos)
+            _report(progress, "gaps", 70, "Finding gaps against your goal...")
+            a3 = ask_gaps(goal)
         inputs.update(goal=goal, goal_source=source)
-        _report(progress, "gaps", 70, "Looking for gaps against your goal...")
-        a3 = client.ask_json((SYS_3, USER_3.format(goal=goal, profiles=compact)), max_tokens=3500, temperature=0.1)
 
         _report(progress, "checking", 84, "Checking the answers against the transcripts...")
-        result = verify(inputs, a1, a2, a3 if isinstance(a3, dict) else {})
+        with step("checking"):
+            result = verify(inputs, a1, a2, a3)
         _report(progress, "candidates", 88, "Finding real videos for the missing topics...")
-        _add_candidates(result, {v["id"] for v in videos})
+        with step("candidates", suggestions=len(result["suggestions"])):
+            _add_candidates(result, {v["id"] for v in videos})
+        disk_cache.put("smart_result", rkey, {"result": result})
     except LLMError:
         raise
     except Exception as e:  # noqa: BLE001 - never leak internals/keys
@@ -698,5 +899,7 @@ def analyze(
         "wall_seconds": round(wall, 1),
         "api_seconds": round(meter.api_seconds, 1),
         "waiting_seconds": round(max(0.0, wall - meter.api_seconds), 1),
+        "cached": False,
+        "steps": {k: round(v, 2) for k, v in steps.items()},
     }
     return {"result": result, "usage": usage}

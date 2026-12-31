@@ -1,0 +1,452 @@
+{
+  "meta": {
+    "title": "But what is a neural network? | Deep learning chapter 1",
+    "subtitle": "",
+    "source_url": "https://www.youtube.com/watch?v=aircAruvnKk",
+    "channel": "3Blue1Brown",
+    "duration": "0:18:26",
+    "language": "en",
+    "generated_on": "2026-12-28",
+    "model": "gemini/gemini-3.5-flash-lite"
+  },
+  "cover": {
+    "tagline": "a student's own field notebook —",
+    "summary": "This lecture introduces the fundamental structure of neural networks using a handwritten digit recognition example. It demystifies layers, weights, biases, and activation functions like sigmoid as concrete mathematical components. The overarching goal is to show how thousands of simple parameters cooperate to recognize complex visual patterns.",
+    "big_idea": "Neural networks are giant functions built from weighted sums and squishing.",
+    "toc": [
+      "1. the digit recognition problem",
+      "2. neurons and layers architecture",
+      "3. layers of abstraction",
+      "4. weights and weighted sums",
+      "5. weights, biases, and the sigmoid function",
+      "6. compact linear algebra notation",
+      "7. networks as functions and the shift to ReLU"
+    ],
+    "takeaways": [
+      "Each neuron holds a single activation number between zero and one.",
+      "Hidden layers build up abstractions like edges and loops from raw pixels.",
+      "Weights control how much influence one neuron has on the next layer.",
+      "Biases dictate how high a weighted sum must be to activate a neuron.",
+      "Modern networks often use ReLU instead of old-school sigmoid functions."
+    ]
+  },
+  "sections": [
+    {
+      "number": 1,
+      "title": "the digit recognition problem",
+      "subtitle": "from human vision to computer algorithms",
+      "timestamp": "00:04",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Humans effortlessly recognize handwritten digits despite wildly varying pixel values and low resolutions like 28x28 pixels. Writing a program to do this programmatically is dauntingly difficult."
+        },
+        {
+          "type": "bullets",
+          "items": [
+            "Input image resolution: 28x28 pixels",
+            "Task: output a single number between 0 and 10",
+            "Focus: plain vanilla neural network form with no added frills"
+          ]
+        }
+      ],
+      "diagram": null,
+      "key_takeaways": [
+        "Human vision effortlessly processes varied handwritten digits.",
+        "Simple plain vanilla neural networks can learn to recognize digits."
+      ],
+      "recall": {
+        "q": "What is the specific input format and output range for the handwritten digit recognition task?",
+        "a": "The input is a grid of 28x28 pixels, and the expected output is a single number between 0 and 10."
+      },
+      "next": "pg. 2: neurons and layers architecture"
+    },
+    {
+      "number": 2,
+      "title": "neurons and layers architecture",
+      "subtitle": "structure of input, hidden, and output layers",
+      "timestamp": "02:19",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Neural networks are inspired by the brain, where neurons act as holders of numbers called activations ranging between 0 and 1."
+        },
+        {
+          "type": "bullets",
+          "items": [
+            "Input layer: 784 neurons corresponding to 28x28 pixels",
+            "Activation values range from 0 (black) to 1 (white)",
+            "Output layer: 10 neurons representing digits 0 through 9",
+            "Hidden layers: intermediate layers handling complex feature extraction"
+          ]
+        }
+      ],
+      "diagram": {
+        "type": "stack",
+        "title": "neural network layers",
+        "caption": "data flows from input pixels through hidden layers to the output digit choice",
+        "nodes": [
+          {
+            "id": "input",
+            "label": "input layer",
+            "detail": "784 neurons (28x28 pixels)"
+          },
+          {
+            "id": "hidden1",
+            "label": "hidden layer 1",
+            "detail": "16 neurons"
+          },
+          {
+            "id": "hidden2",
+            "label": "hidden layer 2",
+            "detail": "16 neurons"
+          },
+          {
+            "id": "output",
+            "label": "output layer",
+            "detail": "10 neurons (digits 0-9)"
+          }
+        ],
+        "edges": []
+      },
+      "key_takeaways": [
+        "A neuron is simply a container for a number between 0 and 1 called activation.",
+        "The network contains 784 input neurons, 10 output neurons, and intermediate hidden layers."
+      ],
+      "recall": {
+        "q": "What does the activation value of a neuron represent in the input layer?",
+        "a": "It represents the grayscale value of the corresponding pixel, ranging from 0 for black up to 1 for white."
+      },
+      "next": "pg. 3: layers of abstraction"
+    },
+    {
+      "number": 3,
+      "title": "layers of abstraction",
+      "subtitle": "how components build into complex ideas",
+      "timestamp": "05:22",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Complex recognition tasks break down into hierarchical layers of abstraction, moving from raw pixels to edges, subcomponents, and finally complete digits."
+        },
+        {
+          "type": "bullets",
+          "items": [
+            "Digits like 9 or 8 break down into subcomponents like loops and lines",
+            "Loops and lines further break down into smaller edges",
+            "Similar hierarchical abstraction applies to parsing speech sounds into words"
+          ]
+        }
+      ],
+      "diagram": {
+        "type": "flow",
+        "title": "abstraction hierarchy",
+        "caption": "progressing from raw inputs to abstract recognition",
+        "nodes": [
+          {
+            "id": "pixels",
+            "label": "pixels"
+          },
+          {
+            "id": "edges",
+            "label": "edges"
+          },
+          {
+            "id": "subcomponents",
+            "label": "loops and lines"
+          },
+          {
+            "id": "digits",
+            "label": "digits"
+          }
+        ],
+        "edges": [
+          {
+            "from": "pixels",
+            "to": "edges"
+          },
+          {
+            "from": "edges",
+            "to": "subcomponents"
+          },
+          {
+            "from": "subcomponents",
+            "to": "digits"
+          }
+        ]
+      },
+      "key_takeaways": [
+        "Middle layers ideally detect subcomponents like edges and loops.",
+        "Hierarchical abstraction is common to both image recognition and speech parsing."
+      ],
+      "recall": {
+        "q": "How does the network conceptually break down the recognition of a digit like 9?",
+        "a": "It breaks down the digit into subcomponents like a loop up top and a line on the right, which themselves break down into smaller edges."
+      },
+      "next": "pg. 4: weights and weighted sums"
+    },
+    {
+      "number": 4,
+      "title": "weights and weighted sums",
+      "subtitle": "connecting layers mathematically",
+      "timestamp": "08:08",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Activations in one layer determine activations in the next layer through parameters called weights assigned to connections between neurons."
+        },
+        {
+          "type": "bullets",
+          "items": [
+            "Connections between neurons are assigned weights which are numbers",
+            "Activations from the previous layer are combined via a weighted sum",
+            "Weights act as dials and knobs to capture patterns like edges"
+          ]
+        }
+      ],
+      "diagram": null,
+      "key_takeaways": [
+        "Weights are assigned to each connection between neurons.",
+        "The network computes weighted sums of activations to determine the next layer's activations."
+      ],
+      "recall": {
+        "q": "How do activations from one layer influence activations in the next layer?",
+        "a": "The network computes a weighted sum of the activations from the first layer using assigned connection weights."
+      },
+      "next": "pg. 5: weights, biases, and the sigmoid function"
+    },
+    {
+      "number": 5,
+      "title": "weights, biases, and the sigmoid function",
+      "subtitle": "turning weighted sums into activations",
+      "timestamp": "09:27",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Weights act as a grid of values determining how much a neuron cares about specific pixels. A weighted sum is computed and then passed through a squishing function to keep activations between zero and one."
+        },
+        {
+          "type": "bullets",
+          "items": [
+            "green pixels indicate positive weights, red pixels indicate negative weights",
+            "negative weights around surrounding pixels help pick up specific edges",
+            "sigmoid function squishes the real number line into the range between 0 and 1"
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "The bias is a number added to the weighted sum before the sigmoid function, determining how high the sum needs to be before the neuron becomes meaningfully active."
+        },
+        {
+          "type": "paragraph",
+          "text": "With 16 neurons in the hidden layer connected to 784 pixel neurons, the network utilizes 784 times 16 weights plus 16 biases just for that layer."
+        }
+      ],
+      "diagram": {
+        "type": "flow",
+        "title": "neuron activation pipeline",
+        "caption": "from pixel inputs to final activation value",
+        "nodes": [
+          {
+            "id": "inputs",
+            "label": "pixel inputs"
+          },
+          {
+            "id": "sum",
+            "label": "weighted sum + bias",
+            "detail": "adds weights and bias term"
+          },
+          {
+            "id": "sigmoid",
+            "label": "sigmoid function",
+            "detail": "squishes to range 0 to 1"
+          }
+        ],
+        "edges": [
+          {
+            "from": "inputs",
+            "to": "sum"
+          },
+          {
+            "from": "sum",
+            "to": "sigmoid"
+          }
+        ]
+      },
+      "key_takeaways": [
+        "Weights determine which pixel patterns a neuron detects.",
+        "The bias controls the threshold required for a neuron to activate.",
+        "The sigmoid function squishes weighted sums into values between 0 and 1."
+      ],
+      "recall": {
+        "q": "Q: What is the purpose of the bias in a neuron?",
+        "a": "A: The bias determines how high the weighted sum needs to be before the neuron starts getting meaningfully active."
+      },
+      "next": "pg. 6: compact linear algebra notation"
+    },
+    {
+      "number": 6,
+      "title": "compact linear algebra notation",
+      "subtitle": "matrices, vectors, and layers",
+      "timestamp": "13:14",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Writing out full functions can be cumbersome, so matrix and vector notation provides a compact way to represent layer transitions."
+        },
+        {
+          "type": "bullets",
+          "items": [
+            "activations from one layer are organized into a column vector",
+            "weights are organized into a matrix where each row corresponds to one neuron",
+            "biases are organized into their own vector added to the product",
+            "sigmoid is wrapped around each component of the resulting vector"
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Machine learning relies heavily on linear algebra, allowing libraries to optimize matrix multiplication for simpler and faster code."
+        }
+      ],
+      "diagram": null,
+      "key_takeaways": [
+        "Layer activations are grouped into column vectors.",
+        "Weight matrices represent connections between all neurons in adjacent layers.",
+        "Matrix vector multiplication makes network computations simpler and faster."
+      ],
+      "recall": {
+        "q": "Q: How are weights represented in the compact notation?",
+        "a": "A: Weights are organized as a matrix where each row corresponds to the connections between one layer and a particular neuron in the next layer."
+      },
+      "next": "pg. 7: networks as functions and the shift to ReLU"
+    },
+    {
+      "number": 7,
+      "title": "networks as functions and the shift to ReLU",
+      "subtitle": "from 13,000 parameters to modern activations",
+      "timestamp": "15:00",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "The entire neural network functions as a massive, complicated function taking 784 numbers as input and outputting 10 numbers using 13,000 total parameters."
+        },
+        {
+          "type": "bullets",
+          "items": [
+            "each neuron acts as a function taking previous outputs and returning a value from 0 to 1",
+            "learning means finding valid settings for all 13,000 weights and biases",
+            "early networks used sigmoids, but modern networks often use ReLU for easier training"
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "ReLU stands for rectified linear unit, defined as the max of zero and the weighted sum input."
+        }
+      ],
+      "diagram": {
+        "type": "mindmap",
+        "title": "neural network structure overview",
+        "caption": "parameters and functions",
+        "nodes": [
+          {
+            "id": "net",
+            "label": "neural network"
+          },
+          {
+            "id": "params",
+            "label": "13000 parameters",
+            "parent": "net"
+          },
+          {
+            "id": "func",
+            "label": "complicated function",
+            "parent": "net"
+          },
+          {
+            "id": "relu",
+            "label": "ReLU activation",
+            "parent": "net"
+          }
+        ],
+        "edges": []
+      },
+      "key_takeaways": [
+        "The entire neural network is an absurdly complicated function built from 13,000 parameters.",
+        "Learning is the process of setting all weights and biases correctly via data.",
+        "ReLU replaced sigmoid in many modern networks because it is much easier to train."
+      ],
+      "recall": {
+        "q": "Q: Why do modern networks favor ReLU over the sigmoid function?",
+        "a": "A: ReLU proved to be much easier to train, especially for incredibly deep neural networks, whereas using sigmoids made training very difficult at times."
+      },
+      "next": "pg. 8: the whole picture, recapped"
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Activation",
+      "definition": "A number between zero and one held by a neuron, representing how lit up or active it is."
+    },
+    {
+      "term": "Input Layer",
+      "definition": "The first layer of neurons in the network corresponding to the pixels of the input image."
+    },
+    {
+      "term": "Hidden Layer",
+      "definition": "The intermediate layers between the input and output layers that handle abstract feature detection."
+    },
+    {
+      "term": "Output Layer",
+      "definition": "The final layer of neurons whose activations represent the network's prediction for each digit."
+    },
+    {
+      "term": "Weight",
+      "definition": "A parameter assigned to a connection between neurons that determines the strength of influence."
+    },
+    {
+      "term": "Sigmoid Function",
+      "definition": "A logistic curve that squishes any real number into a range between zero and one."
+    },
+    {
+      "term": "Bias",
+      "definition": "A number added to the weighted sum before squishing, determining how easily a neuron activates."
+    },
+    {
+      "term": "ReLU",
+      "definition": "Rectified linear unit, a modern activation function defined as the maximum of zero and the input."
+    }
+  ],
+  "recap": {
+    "title": "the whole picture, recapped",
+    "points": [
+      "Raw 28x28 pixel images feed into the 784 neurons of the input layer.",
+      "Weights and biases pass activations forward through hidden layers that detect edges and loops.",
+      "The final output layer produces ten activation values representing digits zero through nine.",
+      "Matrix vector products and activation functions compactly compute the transition between layers.",
+      "The entire network functions as a single massive parameterized mathematical function."
+    ],
+    "diagram": {
+      "type": "stack",
+      "title": "Neural Network Layers",
+      "caption": "Information flows from pixels through hidden abstractions to digit outputs",
+      "nodes": [
+        {
+          "id": "input",
+          "label": "Input Layer",
+          "detail": "784 neurons for 28x28 pixels"
+        },
+        {
+          "id": "hidden",
+          "label": "Hidden Layers",
+          "detail": "Detects edges, patterns, and loops"
+        },
+        {
+          "id": "output",
+          "label": "Output Layer",
+          "detail": "10 neurons for digits 0-9"
+        }
+      ],
+      "edges": []
+    }
+  }
+}

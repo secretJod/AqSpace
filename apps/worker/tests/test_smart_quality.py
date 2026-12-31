@@ -41,7 +41,7 @@ class ScriptedClient:
     def _post(self, url, headers, body):
         return {"usageMetadata": {"totalTokenCount": 10}}
 
-    def ask_json(self, messages, max_tokens, temperature=0.3):
+    def ask_json(self, messages, max_tokens, temperature=0.3, read_timeout=None):
         self._post("u", {}, {})
         system, user = messages
         self.prompts.append((system, user))
