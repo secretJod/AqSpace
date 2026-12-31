@@ -1163,6 +1163,7 @@
    * @returns {{destroy: function(): void}}
    */
   function mount(container) {
+    var stopTimer = AQ.perf ? AQ.perf.start("dashboard-rendered") : null;
     var root = el("div", "dash");
     var header = buildHeader();
     root.appendChild(header.node);
@@ -1231,6 +1232,13 @@
       if (!document.hidden) schedule();
     }
     document.addEventListener("visibilitychange", onVisible);
+    // "rendered" = the frame after mount has been painted (rAF runs before paint, the timeout right after it)
+    if (stopTimer)
+      requestAnimationFrame(function () {
+        setTimeout(function () {
+          stopTimer(alive);
+        }, 0);
+      });
 
     return {
       destroy: function () {

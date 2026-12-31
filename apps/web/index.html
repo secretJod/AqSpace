@@ -119,6 +119,7 @@
          account's storage, opens its IndexedDB database (db.js), moves any data still on the server into it
          (migration.js), and only then loads the rest of the app in order (its APP_SCRIPTS list), so no
          feature can read another account's saved data. See README.md, "Load order". -->
+    <script src="js/core/perf.js"></script>
     <script src="js/core/storage.js"></script>
     <script src="js/core/db.js"></script>
     <script src="js/core/gzip.js"></script>

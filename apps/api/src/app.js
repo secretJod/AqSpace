@@ -5,7 +5,7 @@
    How it fits: server.js calls createApp(config); the tests call createApp(config, deps)
           with an in-memory database and a mock worker.
    A request goes through, in this order:
-     1. security headers -> request logger -> host guard -> CORS
+     1. security headers -> Server-Timing + latency -> request logger -> host guard -> CORS
      2. dev tracker + /dev pages (when AQ_DEV_TOOLS is on; localOnly hides them from the tunnel)
      3. /api/v1 router (routes/index.js) -> service -> worker / database
      4. /static/fonts (from the worker), then the UI files
@@ -22,6 +22,8 @@ import { createAiKeysService } from "./services/ai-keys-service.js";
 import { createAssistantService } from "./services/assistant-service.js";
 import { createMigrationService } from "./services/migration-service.js";
 import { createServerQuota } from "./services/server-quota-service.js";
+import { createMetricsService } from "./services/metrics-service.js";
+import { serverTiming, timeDb, timeFetch } from "./middleware/server-timing.js";
 import { localAuth, LOCAL_USER } from "./middleware/local-auth.js";
 import { createGoogleAuth } from "./middleware/google-auth.js";
 import { securityHeaders } from "./middleware/security-headers.js";
@@ -45,7 +47,7 @@ import { devRoutes } from "./dev/dev-router.js";
  * @param {typeof fetch} [deps.fetchImpl]   fetch used to call the Python worker
  * @param {typeof fetch} [deps.googleFetch] fetch used to call Google during sign-in
  * @param {() => number} [deps.clock]       current time in ms (default Date.now)
- * @returns {import("express").Express} the app; app.locals holds { db, repo, tracker }
+ * @returns {import("express").Express} the app; app.locals holds { db, repo, tracker, metrics }
  * @throws {Error} when PY_NOTES_URL is invalid or the Google sign-in settings are incomplete
  */
 export function createApp(config, deps = {}) {
@@ -54,12 +56,15 @@ export function createApp(config, deps = {}) {
   // -------------------------------------------------------------------------
 
   assertPyUrl(config.pyUrl, config.allowRemotePy);
-  const db = deps.db || openDb(config.dbFile, config.sqlDir);
+  const rawDb = deps.db || openDb(config.dbFile, config.sqlDir);
+  // Speed numbers are written with the raw connection so their own writes never count as request db time.
+  const metrics = createMetricsService({ db: rawDb, clock: deps.clock });
+  const db = timeDb(rawDb); // time spent in SQLite shows as "db" in the Server-Timing header
   const repo = createRepo(db);
   const clock = deps.clock || Date.now;
 
   const tracker = config.devTools ? createTracker({ logDir: config.devLogDir, keepDays: config.devLogDays }) : null;
-  const fetchImpl = deps.fetchImpl || fetch;
+  const fetchImpl = timeFetch(deps.fetchImpl || fetch); // time waiting for the worker shows as "worker"
   // With the tracker on, every call to the worker is recorded (layer "worker").
   const py = createPyClient({
     baseUrl: config.pyUrl,
@@ -91,8 +96,10 @@ export function createApp(config, deps = {}) {
   app.locals.db = db;
   app.locals.repo = repo;
   app.locals.tracker = tracker;
+  app.locals.metrics = metrics;
 
   app.use(securityHeaders);
+  app.use(serverTiming(metrics));
   if (config.log) app.use(requestLogger);
   app.use(hostGuard);
   app.use(cors);
@@ -128,6 +135,7 @@ export function createApp(config, deps = {}) {
       assistant,
       migration,
       quota,
+      metrics,
       config,
       authenticate,
       google,

@@ -193,7 +193,11 @@ and 502/503 (worker problems, `py_offline`). Everything after `authenticate` is 
 | `POST /smart`, `GET /smart/:jobId`                         | smart arrange: `{playlist, goal?, provider?, model?}` (2 to 20 videos; the title goes to the worker as `name`; an optional typed `goal` is trimmed, at most 120 characters, else 400 `invalid_goal`, and without one the worker infers it). The status passes on the worker's `goal` and its result (`goal_source`, `playlist_name`, `stats`) unchanged |
 | `POST /ai/ask`                                             | ask a question over notes sent in `context`: at most 20 notes per question (the worker's limit), else 400 `too_many_notes`                                                                                                                                                                                                                              |
 | `GET /import/youtube?url=`                                 | reads a YouTube playlist through the worker (only the validated `list=` id is forwarded)                                                                                                                                                                                                                                                                |
+| `POST /metrics/web`                                        | anonymous browser speed numbers `{page, metrics: [{name, value}]}` -> 204; no sign-in, allowlisted names only (`routes/metrics.js`)                                                                                                                                                                                                                     |
+| `GET /metrics/summary`                                     | p50/p75/p95/p99 per browser metric and API route for 24 h and 7 d, plus the worker's step timings; local machine with `AQ_DEV_TOOLS` only                                                                                                                                                                                                               |
 | `POST /sync/import`                                        | `{mode: "merge" or "replace", playlists, progress}`: imports the browser's localStorage data                                                                                                                                                                                                                                                            |
+
+Every response carries `Server-Timing: total;dur=.., db;dur=.., worker;dur=..` (milliseconds).
 
 Outside `/api`: `GET /static/fonts/:file` (fonts for the notes page, from the worker), `/dev/*` and the web app.
 
@@ -202,7 +206,8 @@ Outside `/api`: `GET /static/fonts/:file` (fonts for the notes page, from the wo
 SQLite in WAL mode. `src/db/database.js` runs every `sql/NNN_*.sql` file once, in numeric order, each in a
 transaction, and records it in `schema_migrations`. Never edit a migration that has shipped; add a new file instead.
 All SQL uses `?` placeholders; user input is never concatenated into SQL. Main tables: `users`, `sessions`, `videos`,
-`playlists`, `playlist_videos`, `watch_progress`, `notes_jobs`, `smart_runs`, `ai_keys`, `ai_task_providers`
+`playlists`, `playlist_videos`, `watch_progress`, `notes_jobs`, `smart_runs`, `ai_keys`, `ai_task_providers`,
+`perf_histogram` (hourly speed histograms, see "Performance and monitoring" in docs/architecture.md)
 (see the `sql/` files for columns).
 
 ## AI keys

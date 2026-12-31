@@ -153,6 +153,7 @@ All routes return JSON errors as `{"error": "..."}`.
 | GET | `/api/playlist?url=...` | the videos of a YouTube playlist (metadata only) |
 | POST | `/api/smart` | start a smart-playlist analysis -> `202 {job_id}` ([contract](docs/smart-playlist-contract.md)); an optional `api_key` (the user's own, sent by the API) wins over the server key |
 | GET | `/api/smart/<id>` | its progress and result |
+| GET | `/api/metrics` | `{uptime_sec, tracing, timings: {name: {count, errors, p50, p95, p99, max}}}`: latency per endpoint (route rule, never ids) and per work step (`notes.*`, `smart.*`, `ai.<type>: <name>` for every AI call); numbers only. Every response also has `Server-Timing: worker;dur=..` |
 
 ## Environment variables
 
