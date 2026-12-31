@@ -11,7 +11,7 @@
   <body class="legal">
     <main>
       <h1>Privacy Policy</h1>
-      <p class="updated">Last updated: 10 December 2026</p>
+      <p class="updated">Last updated: 29 December 2026</p>
 
       <p>
         AQspace turns YouTube lectures into study notes. This policy explains what information AQspace uses, where it is
@@ -25,7 +25,10 @@
         <li>your Google account ID, name, email address and profile picture;</li>
         <li>a sign-in session, stored as a secure cookie in your browser and a session record on our server.</li>
       </ul>
-      <p>We do not store your playlists, watch progress, notes or AI keys on our server.</p>
+      <p>
+        We do not store your playlists, watch progress, notes or AI keys on our server. Records of AI requests are kept
+        by our monitoring service, as described in section 5.
+      </p>
 
       <h2>2. Information kept on your device</h2>
       <p>
@@ -77,13 +80,18 @@
         <tr>
           <td>AI providers (Google Gemini, Groq, NVIDIA)</td>
           <td>
-            Video transcripts to write notes, and your questions with excerpts of your notes for the assistant. When you
-            use your own key, it is sent with that request only.
+            Video transcripts to write notes, and your questions with excerpts of your notes for the assistant. To find
+            the right passages, the assistant also sends passages of your notes to Google Gemini to turn them into
+            search data (embeddings). When you use your own key, it is sent with that request only.
           </td>
         </tr>
         <tr>
           <td>Hugging Face (storage)</td>
           <td>The shared notes cache described above</td>
+        </tr>
+        <tr>
+          <td>LangSmith (monitoring, United States)</td>
+          <td>A record of each AI request, as described below</td>
         </tr>
         <tr>
           <td>Cloudflare</td>
@@ -92,6 +100,15 @@
       </table>
       <p>We do not sell your information, show ads or use your data to train AI models.</p>
 
+      <h3>Monitoring of AI requests</h3>
+      <p>
+        To check the quality of notes and answers and to fix problems, our server sends a record of each AI request to
+        LangSmith, a monitoring service run by LangChain in the United States, which processes it on our behalf. A
+        record contains your question, the notes passages used, the instructions sent to the AI, the AI's answer, and
+        the provider, model, timings and any errors. It never contains API keys. Records are kept for up to LangSmith's
+        retention period and then deleted.
+      </p>
+
       <h2>6. How long we keep information</h2>
       <ul>
         <li>Account and session records: while your account is in use, or until you ask us to delete them.</li>
@@ -99,6 +116,7 @@
           Data stored by earlier versions of AQspace on our server: moved to your browser at your next sign-in and then
           deleted, or deleted after 90 days if you do not sign in.
         </li>
+        <li>Records of AI requests: up to LangSmith's retention period, then deleted.</li>
         <li>Data in your browser and Drive: under your control.</li>
       </ul>
 
